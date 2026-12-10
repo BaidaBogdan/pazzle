@@ -124,6 +124,20 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tile { transform: rotate(var(--tilt, 0deg)); }
 .tile:active { transform: scale(0.93) rotate(var(--tilt, 0deg)); }
 .tile.holding { animation: wiggle 0.5s infinite; }
+.tile canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+.section {
+  grid-column: 1 / -1;
+  font-size: calc(var(--btn) * 0.34);
+  font-weight: 800;
+  margin: calc(var(--gap) * 0.6) 0 calc(var(--gap) * -0.3);
+  opacity: 0.8;
+}
 .tile img {
   width: 100%;
   height: 100%;

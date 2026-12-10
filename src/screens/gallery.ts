@@ -1,6 +1,7 @@
 import type { Screen } from '../router';
 import { addPhoto, deletePhoto, getProgress, listPhotos, paintedIds } from '../storage';
 import { processFile } from '../image';
+import { builtinIds, drawThumb } from '../builtin/render';
 
 const LONG_PRESS_MS = 800;
 const MODE_KEY = 'mode';
@@ -74,6 +75,24 @@ export const galleryScreen: Screen = (root, _route, nav) => {
           load();
         } else tile.classList.remove('deleting');
       });
+      grid.append(tile);
+    });
+
+    // Ready-made pictures: always there, can't be deleted.
+    const head = document.createElement('div');
+    head.className = 'section';
+    head.textContent = '⭐ Готові картинки';
+    grid.append(head);
+    builtinIds().forEach((id, i) => {
+      const tile = document.createElement('button');
+      tile.className = 'tile ready';
+      tile.style.setProperty('--i', String(photos.length + i + 2));
+      const c = document.createElement('canvas');
+      drawThumb(c, id);
+      tile.append(c);
+      const started = mode === 'puzzle' ? progress?.photoId === id : painted.has(id);
+      if (started) tile.insertAdjacentHTML('beforeend', `<span class="badge">${mode === 'puzzle' ? '▶' : '🎨'}</span>`);
+      tile.addEventListener('click', () => nav.go(mode === 'puzzle' ? { s: 'setup', id } : { s: 'color', id }));
       grid.append(tile);
     });
   }

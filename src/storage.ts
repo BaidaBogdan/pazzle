@@ -1,4 +1,6 @@
 import { createStore, get, set, del, keys, values } from 'idb-keyval';
+import { isBuiltin } from './builtin/pictures';
+import { builtinPhoto } from './builtin/render';
 
 const photoStore = createStore('pazzle-photos', 'photos');
 const stateStore = createStore('pazzle-state', 'kv');
@@ -26,7 +28,8 @@ export async function listPhotos(): Promise<Photo[]> {
   return all.sort((a, b) => b.created - a.created);
 }
 
-export const getPhoto = (id: string) => get<Photo>(id, photoStore);
+/** A stored photo, or one of the built-in pictures (ids starting with "b:"). */
+export const getPhoto = (id: string) => (isBuiltin(id) ? builtinPhoto(id) : get<Photo>(id, photoStore));
 export const addPhoto = (p: Photo) => set(p.id, p, photoStore);
 
 export async function deletePhoto(id: string) {

@@ -7,6 +7,7 @@ import { colorScreen } from './screens/color';
 import { addPhoto, listPhotos, pruneOldLines, requestPersist } from './storage';
 import { makeDemoPhoto } from './image';
 import { tapSound, unlockAudio } from './fx';
+import { registerSW } from 'virtual:pwa-register';
 
 const app = document.getElementById('app')!;
 let cleanup: (() => void) | null = null;
@@ -70,6 +71,10 @@ document.addEventListener(
   },
   true,
 );
+
+// Offline support. When a new version has been downloaded it takes over and the page reloads
+// at once, so the tablet never keeps showing the previous version.
+registerSW({ immediate: true });
 
 async function boot() {
   requestPersist();

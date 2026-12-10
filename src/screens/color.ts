@@ -3,6 +3,8 @@ import { getLines, getPaint, getPhoto, saveLines, savePaint, type Lines } from '
 import { fillRegion, grow } from '../coloring/lineart';
 import type { LineArtRequest, LineArtResult } from '../coloring/lineart.worker';
 import { pickSound, unlockAudio } from '../fx';
+import { isBuiltin } from '../builtin/pictures';
+import { builtinLines } from '../builtin/render';
 
 /** Longest side of the image fed to the line-art model (its output is upscaled 1.5×). */
 const MODEL_MAX = 768;
@@ -61,7 +63,7 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
     const photo = await getPhoto(route.id);
     if (disposed) return;
     if (!photo) return nav.home();
-    let lines = await getLines(photo.id);
+    let lines = isBuiltin(photo.id) ? builtinLines(photo.id) : await getLines(photo.id);
     if (!lines) {
       root.querySelector('.busy-text')!.classList.remove('hidden');
       lines = await computeLines(photo.full);
@@ -95,7 +97,8 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
       li.data[i * 4 + 3] = alpha[i];
     }
     // The bucket sees lines a bit thicker, so small gaps in a stroke don't let paint leak.
-    const gap = Math.max(2, Math.round(Math.max(w, h) / 400));
+    // Drawn pictures have closed, clean lines and need no gap tolerance.
+    const gap = isBuiltin(photoId) ? 1 : Math.max(2, Math.round(Math.max(w, h) / 400));
     const barrier = grow(mask, w, h, gap);
     lg.putImageData(li, 0, 0);
 
