@@ -269,3 +269,5 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .toolbar { flex-wrap: wrap; }
   .palette { grid-template-columns: repeat(6, 44px); }
 }
+.busy { grid-auto-flow: row; align-content: center; justify-items: center; }
+.busy-text { font-size: 22px; margin: 12px 0 0; color: var(--text); }

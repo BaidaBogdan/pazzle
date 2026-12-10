@@ -1,10 +1,13 @@
 import type { Route, Screen } from '../router';
 import { getLines, getPaint, getPhoto, saveLines, savePaint, type Lines } from '../storage';
-import { regionAt } from '../coloring/lineart';
+import { fillRegion, grow } from '../coloring/lineart';
+import type { LineArtRequest, LineArtResult } from '../coloring/lineart.worker';
 import { pickSound, unlockAudio } from '../fx';
 
-/** Working resolution of the colouring page (longest side). */
-const WORK_MAX = 1280;
+/** Longest side of the image fed to the line-art model (its output is upscaled 1.5×). */
+const MODEL_MAX = 768;
+/** Brush sizes are defined for a page of this size. */
+const WORK_MAX = 1152;
 const COLORS = [
   '#E53935', '#FB8C00', '#FDD835', '#7CB342',
   '#2E7D32', '#29B6F6', '#1E5FD0', '#8E24AA',
@@ -12,7 +15,7 @@ const COLORS = [
 ];
 /** Brush diameters at WORK_MAX resolution. */
 const SIZES = [12, 28, 56];
-const UNDO_MAX = 12;
+const UNDO_MAX = 8;
 
 type Tool = 'fill' | 'brush' | 'eraser';
 
@@ -44,7 +47,7 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
           <button class="btn-round clear" aria-label="Очистити">🗑️</button>
         </div>
       </div>
-      <div class="busy"><span>🎨</span></div>
+      <div class="busy"><span>🎨</span><p class="busy-text hidden">Готую розмальовку…</p></div>
     </div>`;
   const stage = root.querySelector<HTMLDivElement>('.stage')!;
   const paint = root.querySelector<HTMLCanvasElement>('canvas.paint')!;
@@ -58,6 +61,7 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
     if (!photo) return nav.home();
     let lines = await getLines(photo.id);
     if (!lines) {
+      root.querySelector('.busy-text')!.classList.remove('hidden');
       lines = await computeLines(photo.full);
       if (disposed) return;
       await saveLines(photo.id, lines);
@@ -68,7 +72,7 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
     busy.classList.add('hidden');
   })();
 
-  async function start(photoId: string, { w, h, mask }: Lines, saved: Blob | undefined) {
+  async function start(photoId: string, { w, h, mask, alpha, colors }: Lines, saved: Blob | undefined) {
     for (const c of [paint, linesCv]) {
       c.width = w;
       c.height = h;
@@ -83,11 +87,14 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
     }
     const lg = linesCv.getContext('2d')!;
     const li = lg.createImageData(w, h);
-    for (let i = 0; i < mask.length; i++) {
-      if (!mask[i]) continue;
-      li.data[i * 4] = li.data[i * 4 + 1] = li.data[i * 4 + 2] = 45;
-      li.data[i * 4 + 3] = 255;
+    for (let i = 0; i < alpha.length; i++) {
+      if (!alpha[i]) continue;
+      li.data[i * 4] = li.data[i * 4 + 1] = li.data[i * 4 + 2] = 40;
+      li.data[i * 4 + 3] = alpha[i];
     }
+    // The bucket sees lines a bit thicker, so small gaps in a stroke don't let paint leak.
+    const gap = Math.max(2, Math.round(Math.max(w, h) / 400));
+    const barrier = grow(mask, w, h, gap);
     lg.putImageData(li, 0, 0);
 
     // ---------- toolbar ----------
@@ -187,19 +194,19 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
     function fillAt(x: number, y: number) {
       let xi = Math.floor(x);
       let yi = Math.floor(y);
-      // Tapped on a line: use the nearest spot next to it.
-      if (mask[yi * w + xi]) {
+      // Tapped on (or right next to) a line: use the nearest open spot.
+      if (barrier[yi * w + xi]) {
         let found = false;
-        for (let r = 1; r <= 10 && !found; r++)
+        for (let r = 1; r <= gap * 4 && !found; r++)
           for (let dy = -r; dy <= r && !found; dy++)
             for (let dx = -r; dx <= r && !found; dx++) {
               const xx = xi + dx;
               const yy = yi + dy;
-              if (xx >= 0 && yy >= 0 && xx < w && yy < h && !mask[yy * w + xx]) ((xi = xx), (yi = yy), (found = true));
+              if (xx >= 0 && yy >= 0 && xx < w && yy < h && !barrier[yy * w + xx]) ((xi = xx), (yi = yy), (found = true));
             }
         if (!found) return;
       }
-      const region = regionAt(mask, w, h, xi, yi);
+      const region = fillRegion(mask, barrier, colors, w, h, xi, yi, gap);
       if (!region) return;
       pushUndo();
       const img = pg.getImageData(0, 0, w, h);
@@ -263,9 +270,10 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
 /** Build the outlines off the main thread. */
 async function computeLines(blob: Blob): Promise<Lines> {
   const bmp = await createImageBitmap(blob);
-  const s = Math.min(1, WORK_MAX / Math.max(bmp.width, bmp.height));
-  const w = Math.round(bmp.width * s);
-  const h = Math.round(bmp.height * s);
+  const s = Math.min(1, MODEL_MAX / Math.max(bmp.width, bmp.height));
+  // The model wants sides divisible by 8.
+  const w = Math.max(8, Math.round((bmp.width * s) / 8) * 8);
+  const h = Math.max(8, Math.round((bmp.height * s) / 8) * 8);
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -276,12 +284,11 @@ async function computeLines(blob: Blob): Promise<Lines> {
   const { data } = g.getImageData(0, 0, w, h);
   const worker = new Worker(new URL('../coloring/lineart.worker.ts', import.meta.url), { type: 'module' });
   try {
-    const mask = await new Promise<Uint8Array>((res, rej) => {
+    return await new Promise<LineArtResult>((res, rej) => {
       worker.onmessage = (e) => res(e.data);
       worker.onerror = rej;
-      worker.postMessage({ rgba: data, w, h }, [data.buffer]);
+      worker.postMessage({ rgba: data, w, h } satisfies LineArtRequest, [data.buffer]);
     });
-    return { w, h, mask };
   } finally {
     worker.terminate();
   }

@@ -192,6 +192,86 @@ function dilate(src: Uint8Array, w: number, h: number, r: number): Uint8Array {
   return out;
 }
 
+/** Thicken a mask by r pixels (square). */
+export function grow(src: Uint8Array, w: number, h: number, r: number): Uint8Array {
+  return dilate(src, w, h, r);
+}
+
+/**
+ * Paint-bucket area. It spreads from the tap through pixels that are not on a (slightly
+ * thickened) line and whose photo colour is close to the colour where the child tapped — so a
+ * small gap in a sketchy line doesn't let paint leak into a differently coloured neighbour.
+ * The area is then grown back up to the real lines.
+ */
+export function fillRegion(
+  mask: Uint8Array,
+  barrier: Uint8Array,
+  colors: Uint8Array,
+  w: number,
+  h: number,
+  x0: number,
+  y0: number,
+  gap: number,
+  tolerance = 48,
+): Uint8Array | null {
+  const start = y0 * w + x0;
+  if (barrier[start]) return null;
+  const n = w * h;
+  const region = new Uint8Array(n);
+  const sr = colors[start * 3];
+  const sg = colors[start * 3 + 1];
+  const sb = colors[start * 3 + 2];
+  const t2 = tolerance * tolerance;
+  const close = (j: number) => {
+    const dr = colors[j * 3] - sr;
+    const dg = colors[j * 3 + 1] - sg;
+    const db = colors[j * 3 + 2] - sb;
+    return dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11 + (dr - dg) ** 2 * 0.3 + (dg - db) ** 2 * 0.3 <= t2;
+  };
+  const queue = new Int32Array(n);
+  let head = 0;
+  let tail = 0;
+  queue[tail++] = start;
+  region[start] = 1;
+  while (head < tail) {
+    const i = queue[head++];
+    const x = i % w;
+    const push = (j: number) => {
+      if (region[j] || barrier[j] || !close(j)) return;
+      region[j] = 1;
+      queue[tail++] = j;
+    };
+    if (x > 0) push(i - 1);
+    if (x < w - 1) push(i + 1);
+    if (i >= w) push(i - w);
+    if (i < n - w) push(i + w);
+  }
+  // Grow back up to the real lines (ignoring colour), so paint meets the strokes.
+  growInto(region, mask, w, h, gap + 1, tail === 0 ? [] : Array.from(queue.subarray(0, tail)));
+  return region;
+}
+
+/** Breadth-first growth of a region by `steps` pixels, never onto mask pixels. */
+function growInto(region: Uint8Array, mask: Uint8Array, w: number, h: number, steps: number, seeds: number[]) {
+  let front = seeds;
+  for (let step = 0; step < steps && front.length; step++) {
+    const next: number[] = [];
+    for (const i of front) {
+      const x = i % w;
+      if (x > 0) add(i - 1);
+      if (x < w - 1) add(i + 1);
+      if (i >= w) add(i - w);
+      if (i < region.length - w) add(i + w);
+    }
+    front = next;
+    function add(j: number) {
+      if (region[j] || mask[j]) return;
+      region[j] = 1;
+      next.push(j);
+    }
+  }
+}
+
 /** Pixels reachable from (x0, y0) without crossing a line (scanline flood fill). */
 export function regionAt(mask: Uint8Array, w: number, h: number, x0: number, y0: number): Uint8Array | null {
   if (mask[y0 * w + x0]) return null;

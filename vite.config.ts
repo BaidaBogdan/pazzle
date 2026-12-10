@@ -3,6 +3,8 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 // BASE_PATH is set by the GitHub Pages workflow to "/<repo-name>/".
 export default defineConfig({
+  // onnxruntime-web loads its own wasm from public/ort; don't let Vite pre-bundle it.
+  optimizeDeps: { exclude: ['onnxruntime-web'] },
   base: process.env.BASE_PATH || '/',
   plugins: [
     VitePWA({
@@ -25,7 +27,18 @@ export default defineConfig({
           { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,png}'] },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png}'],
+        globIgnores: ['ort/**', 'models/**'],
+        // The line-art model and its runtime are big: cache them on first use instead of up front.
+        runtimeCaching: [
+          {
+            urlPattern: /\/(models|ort)\//,
+            handler: 'CacheFirst',
+            options: { cacheName: 'line-art-model', expiration: { maxEntries: 8 } },
+          },
+        ],
+      },
     }),
   ],
 });

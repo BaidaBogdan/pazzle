@@ -31,7 +31,8 @@ export const addPhoto = (p: Photo) => set(p.id, p, photoStore);
 
 export async function deletePhoto(id: string) {
   await del(id, photoStore);
-  await Promise.all([del(linesKey(id), stateStore), del(paintKey(id), stateStore)]);
+  const ks = (await keys(stateStore)) as string[];
+  await Promise.all(ks.filter((k) => typeof k === 'string' && k.endsWith(`:${id}`)).map((k) => del(k, stateStore)));
   const pr = await getProgress();
   if (pr?.photoId === id) await clearProgress();
 }
@@ -42,17 +43,30 @@ export const clearProgress = () => del('progress', stateStore);
 
 // ---------- colouring ----------
 /** Bump the version when the line-art algorithm changes so outlines are regenerated. */
-const linesKey = (id: string) => `lines:v1:${id}`;
+const linesKey = (id: string) => `lines:v3:${id}`;
 const paintKey = (id: string) => `paint:${id}`;
 
 export interface Lines {
   w: number;
   h: number;
-  /** 1 = line pixel. */
+  /** 1 = line pixel (bounds the paint bucket). */
   mask: Uint8Array;
+  /** 0–255 line darkness for display. */
+  alpha: Uint8Array;
+  /** Smoothed photo colours (RGB per pixel): the bucket also stops where the photo changes colour. */
+  colors: Uint8Array;
 }
 
 export const getLines = (id: string) => get<Lines>(linesKey(id), stateStore);
+
+/** Drop outlines made by older versions of the line-art algorithm (they'd never be read again). */
+export async function pruneOldLines() {
+  const current = linesKey('');
+  const ks = (await keys(stateStore)) as string[];
+  await Promise.all(
+    ks.filter((k) => typeof k === 'string' && k.startsWith('lines:') && !k.startsWith(current)).map((k) => del(k, stateStore)),
+  );
+}
 export const saveLines = (id: string, l: Lines) => set(linesKey(id), l, stateStore);
 export const getPaint = (id: string) => get<Blob>(paintKey(id), stateStore);
 export const savePaint = (id: string, b: Blob) => set(paintKey(id), b, stateStore);

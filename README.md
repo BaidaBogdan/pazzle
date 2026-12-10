@@ -34,3 +34,12 @@ npm run dev        # http://localhost:5173 (і з планшета в тій с�
 - Незавершена гра зберігається: на фото з’являється ▶, а на екрані вибору — зелена кнопка «продовжити».
 
 Іконки згенеровані скриптом `node scripts/make-icons.mjs`.
+
+## Розмальовки: звідки контури
+
+Контури з фото малює нейромережа **Informative Drawings** (Caroline Chan, Frédo Durand,
+Phillip Isola, 2022; [код і ліцензія MIT](https://github.com/carolineec/informative-drawings)),
+конвертована в ONNX ([rocca/informative-drawings-line-art-onnx](https://huggingface.co/rocca/informative-drawings-line-art-onnx)).
+Модель (`public/models/lineart.onnx`, 17 МБ) працює прямо на планшеті через
+[onnxruntime-web](https://github.com/microsoft/onnxruntime) (MIT): фото нікуди не відправляються.
+Модель і рушій завантажуються при першому відкритті розмальовки і далі працюють офлайн.

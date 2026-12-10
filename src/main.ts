@@ -4,7 +4,7 @@ import { galleryScreen } from './screens/gallery';
 import { setupScreen } from './screens/setup';
 import { gameScreen } from './screens/game';
 import { colorScreen } from './screens/color';
-import { addPhoto, listPhotos, requestPersist } from './storage';
+import { addPhoto, listPhotos, pruneOldLines, requestPersist } from './storage';
 import { makeDemoPhoto } from './image';
 
 const app = document.getElementById('app')!;
@@ -62,6 +62,7 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 async function boot() {
   requestPersist();
+  pruneOldLines().catch(console.error);
   if (!localStorage.getItem('seeded')) {
     try {
       if ((await listPhotos()).length === 0) await addPhoto(await makeDemoPhoto());
