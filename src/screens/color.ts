@@ -1,0 +1,288 @@
+import type { Route, Screen } from '../router';
+import { getLines, getPaint, getPhoto, saveLines, savePaint, type Lines } from '../storage';
+import { regionAt } from '../coloring/lineart';
+import { pickSound, unlockAudio } from '../fx';
+
+/** Working resolution of the colouring page (longest side). */
+const WORK_MAX = 1280;
+const COLORS = [
+  '#E53935', '#FB8C00', '#FDD835', '#7CB342',
+  '#2E7D32', '#29B6F6', '#1E5FD0', '#8E24AA',
+  '#F06292', '#FFCC99', '#8D6E63', '#424242',
+];
+/** Brush diameters at WORK_MAX resolution. */
+const SIZES = [12, 28, 56];
+const UNDO_MAX = 12;
+
+type Tool = 'fill' | 'brush' | 'eraser';
+
+export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route, nav) => {
+  let disposed = false;
+  const disposers: (() => void)[] = [];
+
+  root.innerHTML = `
+    <div class="color-screen">
+      <div class="stage"><canvas class="paint"></canvas><canvas class="lines"></canvas></div>
+      <div class="toolbar">
+        <div class="row">
+          <button class="btn-round home" aria-label="Додому">🏠</button>
+          <button class="btn-round undo" aria-label="Назад">↩️</button>
+        </div>
+        <div class="row">
+          <button class="btn-round tool" data-tool="fill" aria-label="Заливка">🪣</button>
+          <button class="btn-round tool" data-tool="brush" aria-label="Пензель">🖌️</button>
+          <button class="btn-round tool" data-tool="eraser" aria-label="Гумка">🧽</button>
+        </div>
+        <div class="row sizes">
+          ${SIZES.map((_, i) => `<button class="btn-round size" data-size="${i}"><i style="width:${8 + i * 9}px;height:${8 + i * 9}px"></i></button>`).join('')}
+        </div>
+        <div class="palette">
+          ${COLORS.map((c) => `<button class="swatch" data-color="${c}" style="background:${c}"></button>`).join('')}
+        </div>
+        <div class="row">
+          <button class="btn-round save" aria-label="Зберегти картинку">💾</button>
+          <button class="btn-round clear" aria-label="Очистити">🗑️</button>
+        </div>
+      </div>
+      <div class="busy"><span>🎨</span></div>
+    </div>`;
+  const stage = root.querySelector<HTMLDivElement>('.stage')!;
+  const paint = root.querySelector<HTMLCanvasElement>('canvas.paint')!;
+  const linesCv = root.querySelector<HTMLCanvasElement>('canvas.lines')!;
+  const busy = root.querySelector<HTMLDivElement>('.busy')!;
+  root.querySelector('.home')!.addEventListener('click', () => nav.home());
+
+  (async () => {
+    const photo = await getPhoto(route.id);
+    if (disposed) return;
+    if (!photo) return nav.home();
+    let lines = await getLines(photo.id);
+    if (!lines) {
+      lines = await computeLines(photo.full);
+      if (disposed) return;
+      await saveLines(photo.id, lines);
+    }
+    const saved = await getPaint(photo.id);
+    if (disposed) return;
+    await start(photo.id, lines, saved);
+    busy.classList.add('hidden');
+  })();
+
+  async function start(photoId: string, { w, h, mask }: Lines, saved: Blob | undefined) {
+    for (const c of [paint, linesCv]) {
+      c.width = w;
+      c.height = h;
+    }
+    const pg = paint.getContext('2d', { willReadFrequently: true })!;
+    pg.fillStyle = '#fff';
+    pg.fillRect(0, 0, w, h);
+    if (saved) {
+      const b = await createImageBitmap(saved);
+      pg.drawImage(b, 0, 0, w, h);
+      b.close();
+    }
+    const lg = linesCv.getContext('2d')!;
+    const li = lg.createImageData(w, h);
+    for (let i = 0; i < mask.length; i++) {
+      if (!mask[i]) continue;
+      li.data[i * 4] = li.data[i * 4 + 1] = li.data[i * 4 + 2] = 45;
+      li.data[i * 4 + 3] = 255;
+    }
+    lg.putImageData(li, 0, 0);
+
+    // ---------- toolbar ----------
+    let tool: Tool = 'fill';
+    let color = COLORS[0];
+    let size = 1;
+    const sizesRow = root.querySelector<HTMLDivElement>('.sizes')!;
+    const refresh = () => {
+      root.querySelectorAll<HTMLElement>('.tool').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+      root.querySelectorAll<HTMLElement>('.size').forEach((b) => b.classList.toggle('active', Number(b.dataset.size) === size));
+      root.querySelectorAll<HTMLElement>('.swatch').forEach((b) => b.classList.toggle('active', b.dataset.color === color));
+      sizesRow.classList.toggle('invisible', tool === 'fill');
+    };
+    root.querySelectorAll<HTMLElement>('.tool').forEach((b) =>
+      b.addEventListener('click', () => ((tool = b.dataset.tool as Tool), refresh())),
+    );
+    root.querySelectorAll<HTMLElement>('.size').forEach((b) =>
+      b.addEventListener('click', () => ((size = Number(b.dataset.size)), refresh())),
+    );
+    root.querySelectorAll<HTMLElement>('.swatch').forEach((b) =>
+      b.addEventListener('click', () => {
+        color = b.dataset.color!;
+        if (tool === 'eraser') tool = 'fill';
+        refresh();
+      }),
+    );
+    refresh();
+
+    // ---------- undo & saving ----------
+    const undo: ImageData[] = [];
+    const pushUndo = () => {
+      undo.push(pg.getImageData(0, 0, w, h));
+      if (undo.length > UNDO_MAX) undo.shift();
+    };
+    root.querySelector('.undo')!.addEventListener('click', () => {
+      const last = undo.pop();
+      if (!last) return;
+      pg.putImageData(last, 0, 0);
+      scheduleSave();
+    });
+    root.querySelector('.clear')!.addEventListener('click', () => {
+      pushUndo();
+      pg.fillStyle = '#fff';
+      pg.fillRect(0, 0, w, h);
+      scheduleSave();
+    });
+    root.querySelector('.save')!.addEventListener('click', () => {
+      const out = document.createElement('canvas');
+      out.width = w;
+      out.height = h;
+      const og = out.getContext('2d')!;
+      og.drawImage(paint, 0, 0);
+      og.drawImage(linesCv, 0, 0);
+      out.toBlob((b) => {
+        if (!b) return;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(b);
+        a.download = `rozmalovka-${new Date().toISOString().slice(0, 10)}.png`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      }, 'image/png');
+    });
+
+    let saveTimer = 0;
+    const saveNow = () => {
+      clearTimeout(saveTimer);
+      saveTimer = 0;
+      paint.toBlob((b) => b && savePaint(photoId, b), 'image/png');
+    };
+    const scheduleSave = () => {
+      clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(saveNow, 600);
+    };
+    disposers.push(() => saveTimer && saveNow());
+
+    // ---------- layout ----------
+    const layout = () => {
+      const r = stage.getBoundingClientRect();
+      const s = Math.min(r.width / w, r.height / h);
+      for (const c of [paint, linesCv]) {
+        c.style.width = `${w * s}px`;
+        c.style.height = `${h * s}px`;
+        c.style.left = `${(r.width - w * s) / 2}px`;
+        c.style.top = `${(r.height - h * s) / 2}px`;
+      }
+    };
+    const ro = new ResizeObserver(layout);
+    ro.observe(stage);
+    disposers.push(() => ro.disconnect());
+
+    // ---------- painting ----------
+    const toWork = (e: PointerEvent): [number, number] => {
+      const r = paint.getBoundingClientRect();
+      return [((e.clientX - r.left) / r.width) * w, ((e.clientY - r.top) / r.height) * h];
+    };
+
+    function fillAt(x: number, y: number) {
+      let xi = Math.floor(x);
+      let yi = Math.floor(y);
+      // Tapped on a line: use the nearest spot next to it.
+      if (mask[yi * w + xi]) {
+        let found = false;
+        for (let r = 1; r <= 10 && !found; r++)
+          for (let dy = -r; dy <= r && !found; dy++)
+            for (let dx = -r; dx <= r && !found; dx++) {
+              const xx = xi + dx;
+              const yy = yi + dy;
+              if (xx >= 0 && yy >= 0 && xx < w && yy < h && !mask[yy * w + xx]) ((xi = xx), (yi = yy), (found = true));
+            }
+        if (!found) return;
+      }
+      const region = regionAt(mask, w, h, xi, yi);
+      if (!region) return;
+      pushUndo();
+      const img = pg.getImageData(0, 0, w, h);
+      const [r, g, b] = [1, 3, 5].map((o) => parseInt(color.slice(o, o + 2), 16));
+      for (let i = 0; i < region.length; i++) {
+        if (!region[i]) continue;
+        img.data[i * 4] = r;
+        img.data[i * 4 + 1] = g;
+        img.data[i * 4 + 2] = b;
+        img.data[i * 4 + 3] = 255;
+      }
+      pg.putImageData(img, 0, 0);
+      pickSound();
+      scheduleSave();
+    }
+
+    let active: number | null = null;
+    let last: [number, number] = [0, 0];
+    const strokeTo = (x: number, y: number) => {
+      pg.strokeStyle = tool === 'eraser' ? '#fff' : color;
+      pg.lineWidth = (SIZES[size] * Math.max(w, h)) / WORK_MAX;
+      pg.lineCap = pg.lineJoin = 'round';
+      pg.beginPath();
+      pg.moveTo(last[0], last[1]);
+      pg.lineTo(x, y);
+      pg.stroke();
+      last = [x, y];
+    };
+
+    stage.addEventListener('pointerdown', (e) => {
+      unlockAudio();
+      if (active !== null) return; // one finger at a time; ignore palms
+      const [x, y] = toWork(e);
+      if (x < 0 || y < 0 || x >= w || y >= h) return;
+      if (tool === 'fill') return fillAt(x, y);
+      active = e.pointerId;
+      stage.setPointerCapture(e.pointerId);
+      pushUndo();
+      last = [x, y];
+      strokeTo(x + 0.01, y);
+    });
+    stage.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== active) return;
+      for (const ev of e.getCoalescedEvents?.() ?? [e]) strokeTo(...toWork(ev));
+    });
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== active) return;
+      active = null;
+      scheduleSave();
+    };
+    stage.addEventListener('pointerup', end);
+    stage.addEventListener('pointercancel', end);
+  }
+
+  return () => {
+    disposed = true;
+    disposers.forEach((f) => f());
+  };
+};
+
+/** Build the outlines off the main thread. */
+async function computeLines(blob: Blob): Promise<Lines> {
+  const bmp = await createImageBitmap(blob);
+  const s = Math.min(1, WORK_MAX / Math.max(bmp.width, bmp.height));
+  const w = Math.round(bmp.width * s);
+  const h = Math.round(bmp.height * s);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(bmp, 0, 0, w, h);
+  bmp.close();
+  const { data } = g.getImageData(0, 0, w, h);
+  const worker = new Worker(new URL('../coloring/lineart.worker.ts', import.meta.url), { type: 'module' });
+  try {
+    const mask = await new Promise<Uint8Array>((res, rej) => {
+      worker.onmessage = (e) => res(e.data);
+      worker.onerror = rej;
+      worker.postMessage({ rgba: data, w, h }, [data.buffer]);
+    });
+    return { w, h, mask };
+  } finally {
+    worker.terminate();
+  }
+}

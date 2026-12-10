@@ -1,7 +1,8 @@
 export type Route =
   | { s: 'gallery' }
   | { s: 'setup'; id: string }
-  | { s: 'game'; id: string; n?: number; resume?: boolean };
+  | { s: 'game'; id: string; n?: number; resume?: boolean }
+  | { s: 'color'; id: string };
 
 export interface Nav {
   /** Open a screen on top of the current one (Android back returns). */

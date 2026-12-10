@@ -1,4 +1,4 @@
-import { createStore, get, set, del, values } from 'idb-keyval';
+import { createStore, get, set, del, keys, values } from 'idb-keyval';
 
 const photoStore = createStore('pazzle-photos', 'photos');
 const stateStore = createStore('pazzle-state', 'kv');
@@ -31,6 +31,7 @@ export const addPhoto = (p: Photo) => set(p.id, p, photoStore);
 
 export async function deletePhoto(id: string) {
   await del(id, photoStore);
+  await Promise.all([del(linesKey(id), stateStore), del(paintKey(id), stateStore)]);
   const pr = await getProgress();
   if (pr?.photoId === id) await clearProgress();
 }
@@ -38,6 +39,29 @@ export async function deletePhoto(id: string) {
 export const getProgress = () => get<Progress>('progress', stateStore);
 export const saveProgress = (p: Progress) => set('progress', p, stateStore);
 export const clearProgress = () => del('progress', stateStore);
+
+// ---------- colouring ----------
+/** Bump the version when the line-art algorithm changes so outlines are regenerated. */
+const linesKey = (id: string) => `lines:v1:${id}`;
+const paintKey = (id: string) => `paint:${id}`;
+
+export interface Lines {
+  w: number;
+  h: number;
+  /** 1 = line pixel. */
+  mask: Uint8Array;
+}
+
+export const getLines = (id: string) => get<Lines>(linesKey(id), stateStore);
+export const saveLines = (id: string, l: Lines) => set(linesKey(id), l, stateStore);
+export const getPaint = (id: string) => get<Blob>(paintKey(id), stateStore);
+export const savePaint = (id: string, b: Blob) => set(paintKey(id), b, stateStore);
+
+/** Photo ids that have a started colouring. */
+export async function paintedIds(): Promise<Set<string>> {
+  const ks = (await keys(stateStore)) as string[];
+  return new Set(ks.filter((k) => typeof k === 'string' && k.startsWith('paint:')).map((k) => k.slice(6)));
+}
 
 /** Ask the browser not to evict our data when storage runs low. */
 export async function requestPersist() {

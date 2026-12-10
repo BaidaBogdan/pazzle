@@ -194,3 +194,78 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .win .btn-round { width: 96px; height: 96px; font-size: 46px; }
 @keyframes pop { from { transform: scale(0); } to { transform: scale(1); } }
+
+/* ---------- Home: mode tabs ---------- */
+.modes {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 22px;
+}
+.mode {
+  flex: 1;
+  max-width: 320px;
+  border: none;
+  border-radius: 22px;
+  padding: 16px 18px;
+  font-size: 26px;
+  font-weight: 700;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  opacity: 0.6;
+  transition: transform 0.1s, opacity 0.15s;
+}
+.mode:active { transform: scale(0.96); }
+.mode.active { opacity: 1; background: var(--main); color: #fff; }
+
+/* ---------- Colouring ---------- */
+.color-screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  touch-action: none;
+}
+.stage {
+  position: relative;
+  flex: 1;
+  margin: 16px;
+  min-width: 0;
+  min-height: 0;
+}
+.stage canvas {
+  position: absolute;
+  border-radius: 14px;
+}
+.stage canvas.paint { box-shadow: var(--shadow); }
+.stage canvas.lines { pointer-events: none; }
+.toolbar {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+  align-items: center;
+  justify-content: center;
+}
+.toolbar .row { display: flex; gap: 10px; }
+.toolbar .btn-round { width: 56px; height: 56px; font-size: 26px; }
+.toolbar .btn-round.active { background: var(--sky); transform: scale(1.08); }
+.size i { display: block; border-radius: 50%; background: var(--text); }
+.invisible { visibility: hidden; }
+.palette { display: grid; gap: 10px; grid-template-columns: repeat(4, 44px); }
+.swatch {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  box-shadow: var(--shadow);
+  padding: 0;
+  transition: transform 0.1s;
+}
+.swatch.active { transform: scale(1.22); box-shadow: 0 0 0 3px var(--text); }
+@media (orientation: landscape) {
+  .color-screen { flex-direction: row; }
+  .toolbar { flex-direction: column; width: 220px; overflow-y: auto; }
+}
+@media (orientation: portrait) {
+  .color-screen { flex-direction: column; }
+  .toolbar { flex-wrap: wrap; }
+  .palette { grid-template-columns: repeat(6, 44px); }
+}

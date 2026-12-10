@@ -1,8 +1,10 @@
 import type { Screen } from '../router';
-import { addPhoto, deletePhoto, getProgress, listPhotos } from '../storage';
+import { addPhoto, deletePhoto, getProgress, listPhotos, paintedIds } from '../storage';
 import { processFile } from '../image';
 
 const LONG_PRESS_MS = 800;
+const MODE_KEY = 'mode';
+type Mode = 'puzzle' | 'color';
 
 export const galleryScreen: Screen = (root, _route, nav) => {
   let disposed = false;
@@ -10,7 +12,10 @@ export const galleryScreen: Screen = (root, _route, nav) => {
 
   root.innerHTML = `
     <div class="gallery">
-      <h1>🧩 Пазли</h1>
+      <div class="modes">
+        <button class="mode" data-mode="puzzle">🧩 Пазли</button>
+        <button class="mode" data-mode="color">🎨 Розмальовки</button>
+      </div>
       <div class="grid"></div>
       <p class="hint-text">Щоб видалити фото — натисни й потримай на ньому.</p>
       <div class="busy hidden"><span>🧩</span></div>
@@ -18,8 +23,21 @@ export const galleryScreen: Screen = (root, _route, nav) => {
   const grid = root.querySelector<HTMLDivElement>('.grid')!;
   const busy = root.querySelector<HTMLDivElement>('.busy')!;
 
+  let mode: Mode = localStorage.getItem(MODE_KEY) === 'color' ? 'color' : 'puzzle';
+  const modeBtns = root.querySelectorAll<HTMLButtonElement>('.mode');
+  const showMode = () => modeBtns.forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+  modeBtns.forEach((b) =>
+    b.addEventListener('click', () => {
+      mode = b.dataset.mode as Mode;
+      localStorage.setItem(MODE_KEY, mode);
+      showMode();
+      load();
+    }),
+  );
+  showMode();
+
   async function load() {
-    const [photos, progress] = await Promise.all([listPhotos(), getProgress()]);
+    const [photos, progress, painted] = await Promise.all([listPhotos(), getProgress(), paintedIds()]);
     if (disposed) return;
     urls.forEach(URL.revokeObjectURL);
     urls = [];
@@ -43,12 +61,14 @@ export const galleryScreen: Screen = (root, _route, nav) => {
       const tile = document.createElement('button');
       tile.className = 'tile';
       tile.innerHTML = `<img src="${url}" alt="">`;
-      if (progress?.photoId === p.id) tile.insertAdjacentHTML('beforeend', '<span class="badge">▶</span>');
-      attachPress(tile, () => nav.go({ s: 'setup', id: p.id }), async () => {
+      const started = mode === 'puzzle' ? progress?.photoId === p.id : painted.has(p.id);
+      if (started) tile.insertAdjacentHTML('beforeend', `<span class="badge">${mode === 'puzzle' ? '▶' : '🎨'}</span>`);
+      const open = () => nav.go(mode === 'puzzle' ? { s: 'setup', id: p.id } : { s: 'color', id: p.id });
+      attachPress(tile, open, async () => {
         tile.classList.add('deleting');
         // Let the outline paint before the blocking dialog.
         await new Promise((r) => setTimeout(r, 50));
-        if (confirm('Видалити це фото з пазлів?')) {
+        if (confirm('Видалити це фото?')) {
           await deletePhoto(p.id);
           load();
         } else tile.classList.remove('deleting');

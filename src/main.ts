@@ -3,6 +3,7 @@ import type { Nav, Route } from './router';
 import { galleryScreen } from './screens/gallery';
 import { setupScreen } from './screens/setup';
 import { gameScreen } from './screens/game';
+import { colorScreen } from './screens/color';
 import { addPhoto, listPhotos, requestPersist } from './storage';
 import { makeDemoPhoto } from './image';
 
@@ -26,6 +27,9 @@ function render(route: Route) {
       break;
     case 'game':
       cleanup = gameScreen(app, route, nav);
+      break;
+    case 'color':
+      cleanup = colorScreen(app, route, nav);
       break;
   }
 }
