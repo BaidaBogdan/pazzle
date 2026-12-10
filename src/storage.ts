@@ -40,6 +40,13 @@ export async function deletePhoto(id: string) {
   if (pr?.photoId === id) await clearProgress();
 }
 
+/** Delete every uploaded photo (with its colouring and puzzle progress). The demo picture stays. */
+export async function deleteAllPhotos(keep: string[] = ['demo']): Promise<number> {
+  const ids = ((await keys(photoStore)) as string[]).filter((id) => !keep.includes(id));
+  for (const id of ids) await deletePhoto(id);
+  return ids.length;
+}
+
 export const getProgress = () => get<Progress>('progress', stateStore);
 export const saveProgress = (p: Progress) => set('progress', p, stateStore);
 export const clearProgress = () => del('progress', stateStore);

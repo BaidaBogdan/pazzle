@@ -1,5 +1,5 @@
 import type { Screen } from '../router';
-import { addPhoto, deletePhoto, getProgress, listPhotos, paintedIds } from '../storage';
+import { addPhoto, deleteAllPhotos, deletePhoto, getProgress, listPhotos, paintedIds } from '../storage';
 import { processFile } from '../image';
 import { builtinIds, drawThumb } from '../builtin/render';
 
@@ -18,7 +18,10 @@ export const galleryScreen: Screen = (root, _route, nav) => {
         <button class="mode" data-mode="color"><span class="ic">🎨</span>Розмальовки</button>
       </div>
       <div class="grid"></div>
-      <p class="hint-text">Для батьків: «+» додає фото з планшета, а щоб видалити фото — натисніть і потримайте його.</p>
+      <div class="parents">
+        <p class="hint-text">Для батьків: «+» додає фото з планшета, а щоб видалити фото — натисніть і потримайте його.</p>
+        <button class="clear-all hidden">🗑️ Видалити всі фото <small>(потримайте)</small></button>
+      </div>
       <div class="busy hidden"><span>📷</span></div>
     </div>`;
   const grid = root.querySelector<HTMLDivElement>('.grid')!;
@@ -37,12 +40,33 @@ export const galleryScreen: Screen = (root, _route, nav) => {
   );
   showMode();
 
+  // Parents only: hold, then confirm. A tap just wiggles the button.
+  const clearAll = root.querySelector<HTMLButtonElement>('.clear-all')!;
+  attachPress(
+    clearAll,
+    () => {
+      clearAll.classList.remove('wiggle');
+      void clearAll.offsetWidth;
+      clearAll.classList.add('wiggle');
+    },
+    async () => {
+      const n = (await listPhotos()).filter((p) => p.id !== 'demo').length;
+      if (!n) return;
+      if (!confirm(`Видалити всі завантажені фото (${n})? Розмальовки й прогрес пазлів цих фото теж зникнуть. Це не можна скасувати.`)) return;
+      busy.classList.remove('hidden');
+      await deleteAllPhotos();
+      busy.classList.add('hidden');
+      load();
+    },
+  );
+
   async function load() {
     const [photos, progress, painted] = await Promise.all([listPhotos(), getProgress(), paintedIds()]);
     if (disposed) return;
     urls.forEach(URL.revokeObjectURL);
     urls = [];
     grid.innerHTML = '';
+    clearAll.classList.toggle('hidden', !photos.some((p) => p.id !== 'demo'));
 
     const add = document.createElement('label');
     add.className = 'tile add';
