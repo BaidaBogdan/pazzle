@@ -272,8 +272,9 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
 /** Build the outlines off the main thread. */
 async function computeLines(blob: Blob): Promise<Lines> {
   const bmp = await createImageBitmap(blob);
-  const s = Math.min(1, MODEL_MAX / Math.max(bmp.width, bmp.height));
-  // The model wants sides divisible by 8.
+  // Always work at the same size: small photos are enlarged too, so lines keep the same
+  // thickness relative to the picture. The model wants sides divisible by 8.
+  const s = MODEL_MAX / Math.max(bmp.width, bmp.height);
   const w = Math.max(8, Math.round((bmp.width * s) / 8) * 8);
   const h = Math.max(8, Math.round((bmp.height * s) / 8) * 8);
   const draw = (cw: number, ch: number) => {
@@ -287,7 +288,7 @@ async function computeLines(blob: Blob): Promise<Lines> {
   };
   const data = draw(w, h);
   // A more detailed copy for redrawing faces up close.
-  const hs = Math.min(1, DETAIL_MAX / Math.max(bmp.width, bmp.height));
+  const hs = Math.max(s, Math.min(1, DETAIL_MAX / Math.max(bmp.width, bmp.height)));
   const hw = Math.round(bmp.width * hs);
   const hh = Math.round(bmp.height * hs);
   const hi = draw(hw, hh);
