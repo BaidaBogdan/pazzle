@@ -147,7 +147,9 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
         c.style.height = `${vh}px`;
       }
       const pad = 16;
-      const top = 88; // room for the top buttons
+      // Room for the top buttons (their size grows on a tablet).
+      const btn = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--btn')) || 64;
+      const top = btn + 24;
       const wasLandscape = landscape;
       landscape = vw >= vh;
       const groups = looseGroups();
@@ -506,6 +508,11 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
       clearProgress();
       winSound();
       stopConfetti = confetti(fxcv, dpr);
+      const cheer = document.createElement('div');
+      cheer.className = 'cheer';
+      cheer.textContent = ['🎉', '🌟', '🥳', '👏', '🏆'][(Math.random() * 5) | 0];
+      root.querySelector('.game')!.append(cheer);
+      setTimeout(() => cheer.remove(), 1700);
       winBox.classList.remove('hidden');
       requestDraw();
     }

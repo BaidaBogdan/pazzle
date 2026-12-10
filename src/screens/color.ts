@@ -39,14 +39,14 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
           <button class="btn-round tool" data-tool="eraser" aria-label="Гумка">🧽</button>
         </div>
         <div class="row sizes">
-          ${SIZES.map((_, i) => `<button class="btn-round size" data-size="${i}"><i style="width:${8 + i * 9}px;height:${8 + i * 9}px"></i></button>`).join('')}
+          ${SIZES.map((_, i) => `<button class="btn-round size" data-size="${i}"><i style="width:${10 + i * 13}px;height:${10 + i * 13}px"></i></button>`).join('')}
         </div>
         <div class="palette">
           ${COLORS.map((c) => `<button class="swatch" data-color="${c}" style="background:${c}"></button>`).join('')}
         </div>
         <div class="row">
           <button class="btn-round save" aria-label="Зберегти картинку">💾</button>
-          <button class="btn-round clear" aria-label="Очистити">🗑️</button>
+          <button class="btn-round clear hold" aria-label="Очистити (потримай)">🗑️</button>
         </div>
       </div>
       <div class="busy"><span>🎨</span><p class="busy-text hidden">Готую розмальовку…</p></div>
@@ -104,7 +104,9 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
     let color = COLORS[0];
     let size = 1;
     const sizesRow = root.querySelector<HTMLDivElement>('.sizes')!;
+    const toolbar = root.querySelector<HTMLDivElement>('.toolbar')!;
     const refresh = () => {
+      toolbar.style.setProperty('--cur', color);
       root.querySelectorAll<HTMLElement>('.tool').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
       root.querySelectorAll<HTMLElement>('.size').forEach((b) => b.classList.toggle('active', Number(b.dataset.size) === size));
       root.querySelectorAll<HTMLElement>('.swatch').forEach((b) => b.classList.toggle('active', b.dataset.color === color));
@@ -137,7 +139,9 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
       pg.putImageData(last, 0, 0);
       scheduleSave();
     });
-    root.querySelector('.clear')!.addEventListener('click', () => {
+    // Clearing wipes the whole picture, so it needs a hold (a tap just wiggles the bin).
+    const clearBtn = root.querySelector<HTMLButtonElement>('.clear')!;
+    holdButton(clearBtn, () => {
       pushUndo();
       pg.fillStyle = '#fff';
       pg.fillRect(0, 0, w, h);
@@ -225,6 +229,18 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
       scheduleSave();
     }
 
+    /** A little ring at the tap, so the child sees where the paint went. */
+    function ripple(e: PointerEvent) {
+      const r = stage.getBoundingClientRect();
+      const el = document.createElement('i');
+      el.className = 'ripple';
+      el.style.left = `${e.clientX - r.left}px`;
+      el.style.top = `${e.clientY - r.top}px`;
+      el.style.setProperty('--c', color);
+      stage.append(el);
+      setTimeout(() => el.remove(), 600);
+    }
+
     let active: number | null = null;
     let last: [number, number] = [0, 0];
     const strokeTo = (x: number, y: number) => {
@@ -243,7 +259,10 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
       if (active !== null) return; // one finger at a time; ignore palms
       const [x, y] = toWork(e);
       if (x < 0 || y < 0 || x >= w || y >= h) return;
-      if (tool === 'fill') return fillAt(x, y);
+      if (tool === 'fill') {
+        ripple(e);
+        return fillAt(x, y);
+      }
       active = e.pointerId;
       stage.setPointerCapture(e.pointerId);
       pushUndo();
@@ -303,4 +322,47 @@ const worker = new Worker(new URL('../coloring/lineart.worker.ts', import.meta.u
   } finally {
     worker.terminate();
   }
+}
+
+const HOLD_MS = 900;
+
+/** Runs action only after the button is held for HOLD_MS; a short tap wiggles it instead. */
+function holdButton(btn: HTMLButtonElement, action: () => void) {
+  let raf = 0;
+  let t0 = 0;
+  const stop = () => {
+    cancelAnimationFrame(raf);
+    raf = 0;
+    btn.style.setProperty('--p', '0');
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try {
+      btn.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic pointer */
+    }
+    t0 = performance.now();
+    const tick = (t: number) => {
+      const p = Math.min(1, (t - t0) / HOLD_MS);
+      btn.style.setProperty('--p', String(p));
+      if (p >= 1) {
+        stop();
+        action();
+        navigator.vibrate?.(40);
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  });
+  const release = () => {
+    if (!raf) return;
+    stop();
+    btn.classList.remove('wiggle');
+    void btn.offsetWidth; // restart the animation
+    btn.classList.add('wiggle');
+  };
+  btn.addEventListener('pointerup', release);
+  btn.addEventListener('pointercancel', stop);
 }

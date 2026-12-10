@@ -13,12 +13,12 @@ export const galleryScreen: Screen = (root, _route, nav) => {
   root.innerHTML = `
     <div class="gallery">
       <div class="modes">
-        <button class="mode" data-mode="puzzle">🧩 Пазли</button>
-        <button class="mode" data-mode="color">🎨 Розмальовки</button>
+        <button class="mode" data-mode="puzzle"><span class="ic">🧩</span>Пазли</button>
+        <button class="mode" data-mode="color"><span class="ic">🎨</span>Розмальовки</button>
       </div>
       <div class="grid"></div>
-      <p class="hint-text">Щоб видалити фото — натисни й потримай на ньому.</p>
-      <div class="busy hidden"><span>🧩</span></div>
+      <p class="hint-text">Для батьків: «+» додає фото з планшета, а щоб видалити фото — натисніть і потримайте його.</p>
+      <div class="busy hidden"><span>📷</span></div>
     </div>`;
   const grid = root.querySelector<HTMLDivElement>('.grid')!;
   const busy = root.querySelector<HTMLDivElement>('.busy')!;
@@ -45,7 +45,7 @@ export const galleryScreen: Screen = (root, _route, nav) => {
 
     const add = document.createElement('label');
     add.className = 'tile add';
-    add.textContent = '+';
+    add.innerHTML = '<span>+</span><small>📷</small>';
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
@@ -55,11 +55,12 @@ export const galleryScreen: Screen = (root, _route, nav) => {
     add.append(input);
     grid.append(add);
 
-    for (const p of photos) {
+    photos.forEach((p, i) => {
       const url = URL.createObjectURL(p.thumb);
       urls.push(url);
       const tile = document.createElement('button');
       tile.className = 'tile';
+      tile.style.setProperty('--i', String(i + 1));
       tile.innerHTML = `<img src="${url}" alt="">`;
       const started = mode === 'puzzle' ? progress?.photoId === p.id : painted.has(p.id);
       if (started) tile.insertAdjacentHTML('beforeend', `<span class="badge">${mode === 'puzzle' ? '▶' : '🎨'}</span>`);
@@ -74,7 +75,7 @@ export const galleryScreen: Screen = (root, _route, nav) => {
         } else tile.classList.remove('deleting');
       });
       grid.append(tile);
-    }
+    });
   }
 
   async function onFiles(files: FileList | null) {
@@ -107,19 +108,28 @@ function attachPress(el: HTMLElement, onTap: () => void, onLong: () => void) {
   let long = false;
   let sx = 0;
   let sy = 0;
+  let shake = 0;
+  const stop = () => {
+    clearTimeout(timer);
+    clearTimeout(shake);
+    el.classList.remove('holding');
+  };
   el.addEventListener('pointerdown', (e) => {
     long = false;
     sx = e.clientX;
     sy = e.clientY;
+    // Start wiggling a bit before the delete question, so a parent sees the hold works.
+    shake = window.setTimeout(() => el.classList.add('holding'), LONG_PRESS_MS * 0.35);
     timer = window.setTimeout(() => {
       long = true;
+      el.classList.remove('holding');
       onLong();
     }, LONG_PRESS_MS);
   });
   el.addEventListener('pointermove', (e) => {
-    if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12) clearTimeout(timer);
+    if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12) stop();
   });
-  const cancel = () => clearTimeout(timer);
+  const cancel = stop;
   el.addEventListener('pointerup', cancel);
   el.addEventListener('pointercancel', cancel);
   el.addEventListener('pointerleave', cancel);

@@ -25,6 +25,12 @@ function tone(freq: number, at: number, dur: number, type: OscillatorType = 'sin
   o.stop(t + dur + 0.02);
 }
 
+/** Soft "pop" for any button press. */
+export function tapSound() {
+  tone(880, 0, 0.06, 'sine', 0.06);
+  tone(1320, 0.02, 0.05, 'sine', 0.03);
+}
+
 export function pickSound() {
   tone(520, 0, 0.08, 'sine', 0.08);
 }

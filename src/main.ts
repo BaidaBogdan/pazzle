@@ -6,6 +6,7 @@ import { gameScreen } from './screens/game';
 import { colorScreen } from './screens/color';
 import { addPhoto, listPhotos, pruneOldLines, requestPersist } from './storage';
 import { makeDemoPhoto } from './image';
+import { tapSound, unlockAudio } from './fx';
 
 const app = document.getElementById('app')!;
 let cleanup: (() => void) | null = null;
@@ -59,6 +60,16 @@ window.addEventListener('popstate', (e) => {
 // Block browser gestures that would break play on a tablet.
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('gesturestart', (e) => e.preventDefault());
+
+// Every button answers with a little sound (and unlocks audio on the first touch).
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    unlockAudio();
+    if ((e.target as Element).closest?.('button, .tile.add')) tapSound();
+  },
+  true,
+);
 
 async function boot() {
   requestPersist();
