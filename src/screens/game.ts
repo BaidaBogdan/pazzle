@@ -11,10 +11,13 @@ interface Piece extends PieceShape {
   x: number;
   y: number;
   placed: boolean;
+  /** Group id: pieces joined together share it and move as one. */
+  g: number;
   z: number;
-  lifted: boolean;
+  /** Screen point the lifted group is scaled around (set while dragged). */
+  lift?: [number, number];
   sprite: HTMLCanvasElement;
-  anim?: { fx: number; fy: number; t0: number };
+  anim?: { fx: number; fy: number; tx: number; ty: number; t0: number };
 }
 
 interface Rect {
@@ -26,6 +29,8 @@ interface Rect {
 
 /** How close (fraction of piece size) a drop must be to snap into place. Generous for little hands. */
 const SNAP = 0.4;
+/** How close two neighbouring pieces must be (fraction of piece size) to join together. */
+const JOIN = 0.3;
 const SNAP_MS = 160;
 const LIFT = 1.06;
 const HINT_KEY = 'hint';
@@ -104,11 +109,22 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
       x: saved?.pieces[i]?.x ?? s.hx,
       y: saved?.pieces[i]?.y ?? s.hy,
       placed: saved?.pieces[i]?.placed ?? false,
+      g: saved?.pieces[i]?.g ?? i,
       z: i,
-      lifted: false,
       sprite: document.createElement('canvas'),
     }));
     for (const p of pieces) if (p.placed) ((p.x = p.hx), (p.y = p.hy));
+    const at = (r: number, c: number) =>
+      r >= 0 && r < cut.rows && c >= 0 && c < cut.cols ? pieces[r * cut.cols + c] : undefined;
+    const members = (p: Piece) => pieces.filter((q) => q.g === p.g);
+    /** Loose pieces grouped by group id. */
+    const looseGroups = () => {
+      const m = new Map<number, Piece[]>();
+      for (const p of pieces) if (!p.placed) m.set(p.g, [...(m.get(p.g) ?? []), p]);
+      return [...m.values()];
+    };
+    /** Where a piece is (or is heading to, if it is animating). */
+    const target = (p: Piece): [number, number] => (p.anim ? [p.anim.tx, p.anim.ty] : [p.x, p.y]);
 
     const updateHintBtn = () => hintBtn.classList.toggle('off', !hint);
     updateHintBtn();
@@ -134,8 +150,8 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
       const top = 88; // room for the top buttons
       const wasLandscape = landscape;
       landscape = vw >= vh;
-      const loose = pieces.filter((p) => !p.placed);
-      const nLoose = Math.max(loose.length, 1);
+      const groups = looseGroups();
+      const nLoose = Math.max(groups.length, 1);
       const split = (f: number): [Rect, Rect] =>
         landscape
           ? [
@@ -165,9 +181,9 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
       renderSprites();
 
       if (wasLandscape === null) {
-        if (!saved) scatter(loose);
-      } else if (wasLandscape !== landscape) scatter(loose);
-      loose.forEach(clamp);
+        if (!saved) scatter(groups);
+      } else if (wasLandscape !== landscape) scatter(groups);
+      groups.forEach(clampGroup);
       requestDraw();
     }
 
@@ -189,32 +205,44 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
     /** Largest screen scale at which n pieces fit side by side in screen rect t. */
     const trayFit = (t: Rect, n: number, s: number) => trayGrid(t.w / s, t.h / s, n).s * s;
 
-    /** Spread pieces over the tray in a jittered grid, in random order. */
-    function scatter(list: Piece[]) {
-      const n = list.length;
+    const bbox = (list: Piece[]) => {
+      const xs = list.map((p) => p.x);
+      const ys = list.map((p) => p.y);
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      return { x, y, w: Math.max(...xs) + cw - x, h: Math.max(...ys) + ch - y };
+    };
+    const shift = (list: Piece[], dx: number, dy: number) => list.forEach((p) => ((p.x += dx), (p.y += dy)));
+
+    /** Spread groups over the tray in a jittered grid, in random order. */
+    function scatter(groups: Piece[][]) {
+      const n = groups.length;
       if (!n) return;
       const best = trayGrid(tray.w, tray.h, n);
       const cellW = tray.w / best.c;
       const cellH = tray.h / best.r;
-      const order = [...list].sort(() => Math.random() - 0.5);
-      order.forEach((p, i) => {
+      const order = [...groups].sort(() => Math.random() - 0.5);
+      order.forEach((grp, i) => {
         const col = i % best.c;
         const row = Math.floor(i / best.c);
         const cx = tray.x + cellW * (col + 0.5) + (Math.random() - 0.5) * cellW * 0.15;
         const cy = tray.y + cellH * (row + 0.5) + (Math.random() - 0.5) * cellH * 0.15;
-        p.x = cx - cw / 2;
-        p.y = cy - ch / 2;
+        const b = bbox(grp);
+        shift(grp, cx - (b.x + b.w / 2), cy - (b.y + b.h / 2));
       });
     }
 
-    /** Keep a piece's centre on screen so it can always be grabbed. */
-    function clamp(p: Piece) {
-      const mx = Math.min(cw / 2 + margin * 0.3, view.w / 2);
-      const my = Math.min(ch / 2 + margin * 0.3, view.h / 2);
-      const cx = Math.min(Math.max(p.x + cw / 2, view.x + mx), view.x + view.w - mx);
-      const cy = Math.min(Math.max(p.y + ch / 2, view.y + my), view.y + view.h - my);
-      p.x = cx - cw / 2;
-      p.y = cy - ch / 2;
+    /** Keep a group on screen so it can always be grabbed. */
+    function clampGroup(grp: Piece[]) {
+      const b = bbox(grp);
+      const inset = margin * 0.3;
+      const axis = (lo: number, size: number, vLo: number, vSize: number) => {
+        const L = vLo + inset;
+        const R = vLo + vSize - inset;
+        if (size > R - L || lo < L) return L - lo;
+        return Math.min(0, R - (lo + size));
+      };
+      shift(grp, axis(b.x, b.w, view.x, view.w), axis(b.y, b.h, view.y, view.h));
     }
 
     /** Pre-render every piece at screen resolution (redone on resize). */
@@ -252,15 +280,14 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
       let animating = false;
       for (const p of pieces) {
         if (!p.anim) continue;
-        const k = Math.min(1, (t - p.anim.t0) / SNAP_MS);
+        const a = p.anim;
+        const k = Math.min(1, Math.max(0, (t - a.t0) / SNAP_MS));
         const e = 1 - (1 - k) ** 3;
-        p.x = p.anim.fx + (p.hx - p.anim.fx) * e;
-        p.y = p.anim.fy + (p.hy - p.anim.fy) * e;
+        p.x = a.fx + (a.tx - a.fx) * e;
+        p.y = a.fy + (a.ty - a.fy) * e;
         if (k < 1) animating = true;
         else {
           p.anim = undefined;
-          p.x = p.hx;
-          p.y = p.hy;
           checkWin();
         }
       }
@@ -306,24 +333,33 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
       for (const p of pieces) if (!p.placed) g.stroke(p.path);
       g.restore();
 
-      const order = [...pieces].sort((a, b) => Number(b.placed) - Number(a.placed) || a.z - b.z);
-      for (const p of order) drawPiece(p);
+      // Placed pieces first, then loose groups bottom to top.
+      for (const p of pieces) if (p.placed && !p.anim) drawPiece(p, false);
+      const moving = new Map<number, Piece[]>();
+      for (const p of pieces) if (!p.placed || p.anim) moving.set(p.g, [...(moving.get(p.g) ?? []), p]);
+      const groups = [...moving.values()].sort(
+        (a, b) => Math.max(...a.map((p) => p.z)) - Math.max(...b.map((p) => p.z)),
+      );
+      for (const grp of groups) {
+        // Shadows first, then the pieces again on top so joined pieces show no inner shadow.
+        for (const p of grp) drawPiece(p, true);
+        if (grp.length > 1) for (const p of grp) drawPiece(p, false);
+      }
     }
 
-    function drawPiece(p: Piece) {
+    function drawPiece(p: Piece, shadow: boolean) {
       const sw = p.sprite.width / dpr;
       const sh = p.sprite.height / dpr;
-      let sx = ox + (p.x - margin) * scale;
-      let sy = oy + (p.y - margin) * scale;
+      const sx = ox + (p.x - margin) * scale;
+      const sy = oy + (p.y - margin) * scale;
       g.save();
-      if (!p.placed || p.anim) {
+      if (shadow) {
         g.shadowColor = 'rgba(0,0,0,0.3)';
-        g.shadowBlur = p.lifted ? 16 : 6;
-        g.shadowOffsetY = p.lifted ? 8 : 3;
+        g.shadowBlur = p.lift ? 16 : 6;
+        g.shadowOffsetY = p.lift ? 8 : 3;
       }
-      if (p.lifted) {
-        const cx = sx + sw / 2;
-        const cy = sy + sh / 2;
+      if (p.lift) {
+        const [cx, cy] = p.lift;
         g.translate(cx, cy);
         g.scale(LIFT, LIFT);
         g.translate(-cx, -cy);
@@ -333,10 +369,10 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
     }
 
     // ---------- input ----------
-    const drags = new Map<number, { p: Piece; dx: number; dy: number }>();
+    const drags = new Map<number, { p: Piece; grp: Piece[]; dx: number; dy: number }>();
 
     function hitTest(wx: number, wy: number): Piece | null {
-      const free = pieces.filter((p) => !p.placed && !p.lifted).sort((a, b) => b.z - a.z);
+      const free = pieces.filter((p) => !p.placed && !p.lift && !p.anim).sort((a, b) => b.z - a.z);
       for (const p of free) if (hitCtx.isPointInPath(p.path, wx - (p.x - p.hx), wy - (p.y - p.hy))) return p;
       // Forgiving fallback: anywhere in the piece's bounding box.
       for (const p of free) {
@@ -352,9 +388,13 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
       const p = hitTest(wx, wy);
       if (!p) return;
       cv.setPointerCapture(e.pointerId);
-      p.lifted = true;
-      p.z = ++zTop;
-      drags.set(e.pointerId, { p, dx: wx - p.x, dy: wy - p.y });
+      const grp = members(p);
+      zTop++;
+      for (const q of grp) {
+        q.z = zTop;
+        q.lift = [e.clientX, e.clientY];
+      }
+      drags.set(e.pointerId, { p, grp, dx: wx - p.x, dy: wy - p.y });
       pickSound();
       requestDraw();
     }
@@ -363,8 +403,8 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
       const d = drags.get(e.pointerId);
       if (!d) return;
       const [wx, wy] = toWorld(e.clientX, e.clientY);
-      d.p.x = wx - d.dx;
-      d.p.y = wy - d.dy;
+      shift(d.grp, wx - d.dx - d.p.x, wy - d.dy - d.p.y);
+      for (const q of d.grp) q.lift = [e.clientX, e.clientY];
       requestDraw();
     }
 
@@ -372,16 +412,72 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
       const d = drags.get(e.pointerId);
       if (!d) return;
       drags.delete(e.pointerId);
-      const p = d.p;
-      p.lifted = false;
-      const dist = Math.hypot(p.x - p.hx, p.y - p.hy);
-      if (dist < Math.max(pieceSize * SNAP, 40 / scale)) {
-        p.placed = true;
-        p.anim = { fx: p.x, fy: p.y, t0: performance.now() };
-        snapSound();
-      } else clamp(p);
+      for (const q of d.grp) q.lift = undefined;
+      drop(d.grp);
       persist();
       requestDraw();
+    }
+
+    /** After a drop: snap onto the board, or join neighbouring pieces anywhere on the table. */
+    function drop(grp: Piece[]) {
+      // Settle running animations so all maths uses final positions; remember what is on screen now.
+      const shown = new Map(pieces.map((p) => [p, [p.x, p.y] as const]));
+      for (const p of pieces) {
+        if (!p.anim) continue;
+        p.x = p.anim.tx;
+        p.y = p.anim.ty;
+        p.anim = undefined;
+      }
+
+      // Join with any neighbour lying in the right spot next to us (repeat: the group grows).
+      let joined = false;
+      for (let again = true; again; ) {
+        again = false;
+        outer: for (const m of grp) {
+          for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+            const n = at(m.r + dr, m.c + dc);
+            if (!n || n.placed || n.g === m.g || n.lift) continue;
+            const ex = m.x + (n.hx - m.hx);
+            const ey = m.y + (n.hy - m.hy);
+            if (Math.hypot(n.x - ex, n.y - ey) > pieceSize * JOIN) continue;
+            shift(grp, n.x - ex, n.y - ey);
+            for (const q of grp) q.g = n.g;
+            grp = members(n);
+            const z = Math.max(...grp.map((q) => q.z));
+            for (const q of grp) q.z = z;
+            joined = again = true;
+            break outer;
+          }
+        }
+      }
+
+      // Onto the board: close to home, or the whole picture is already assembled.
+      const p = grp[0];
+      const nearHome = Math.hypot(p.x - p.hx, p.y - p.hy) < Math.max(pieceSize * SNAP, 40 / scale);
+      if (nearHome || grp.length === pieces.length) {
+        for (const q of grp) {
+          q.placed = true;
+          q.x = q.hx;
+          q.y = q.hy;
+        }
+        snapSound();
+      } else {
+        clampGroup(grp);
+        if (joined) snapSound();
+      }
+
+      // Glide every piece that moved from where it was drawn to its final spot.
+      const t0 = performance.now();
+      let any = false;
+      for (const q of pieces) {
+        const [fx, fy] = shown.get(q)!;
+        if (Math.abs(fx - q.x) < 0.01 && Math.abs(fy - q.y) < 0.01) continue;
+        q.anim = { fx, fy, tx: q.x, ty: q.y, t0 };
+        q.x = fx;
+        q.y = fy;
+        any = true;
+      }
+      if (!any) checkWin();
     }
 
     cv.addEventListener('pointerdown', onDown);
@@ -397,7 +493,10 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
         rows: cut.rows,
         cols: cut.cols,
         seed,
-        pieces: pieces.map((p) => ({ x: p.x, y: p.y, placed: p.placed })),
+        pieces: pieces.map((p) => {
+          const [x, y] = target(p);
+          return { x, y, placed: p.placed, g: p.g };
+        }),
       });
     }
 

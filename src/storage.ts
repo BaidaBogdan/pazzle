@@ -17,7 +17,8 @@ export interface Progress {
   rows: number;
   cols: number;
   seed: number;
-  pieces: { x: number; y: number; placed: boolean }[];
+  /** g = group id: pieces joined together share it. Absent in older saves. */
+  pieces: { x: number; y: number; placed: boolean; g?: number }[];
 }
 
 export async function listPhotos(): Promise<Photo[]> {
