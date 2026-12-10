@@ -43,7 +43,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
   transition: transform 0.1s;
 }
 .btn-round:active { transform: scale(0.92); }
-.btn-round.off { opacity: 0.45; }
 
 /* ---------- Gallery ---------- */
 .gallery {
@@ -194,3 +193,23 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .win .btn-round { width: 96px; height: 96px; font-size: 46px; }
 @keyframes pop { from { transform: scale(0); } to { transform: scale(1); } }
+
+.peek {
+  position: absolute;
+  inset: 0;
+  background: rgba(61, 59, 79, 0.45);
+  display: grid;
+  place-items: center;
+  z-index: 5;
+  animation: fade 0.2s ease-out;
+}
+.peek img {
+  max-width: min(45vw, 560px);
+  max-height: 50vh;
+  border: 10px solid #fff;
+  border-radius: 18px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  animation: pop 0.25s cubic-bezier(0.3, 1.4, 0.5, 1);
+  pointer-events: none;
+}
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }

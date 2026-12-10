@@ -33,7 +33,6 @@ const SNAP = 0.4;
 const JOIN = 0.3;
 const SNAP_MS = 160;
 const LIFT = 1.06;
-const HINT_KEY = 'hint';
 
 export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
   const disposers: (() => void)[] = [];
@@ -45,8 +44,9 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
       <canvas class="fx"></canvas>
       <div class="topbar">
         <button class="btn-round home" aria-label="Додому">🏠</button>
-        <button class="btn-round hint" aria-label="Підказка">👁️</button>
+        <button class="btn-round hint" aria-label="Показати картинку">👁️</button>
       </div>
+      <div class="peek hidden"><img alt=""></div>
       <div class="win hidden">
         <button class="btn-round again" aria-label="Ще раз">🔁</button>
         <button class="btn-round pics" aria-label="Інше фото">🖼️</button>
@@ -55,6 +55,11 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
   const cv = root.querySelector<HTMLCanvasElement>('canvas.board')!;
   const fxcv = root.querySelector<HTMLCanvasElement>('canvas.fx')!;
   const hintBtn = root.querySelector<HTMLButtonElement>('.hint')!;
+  const peek = root.querySelector<HTMLDivElement>('.peek')!;
+  const peekImg = peek.querySelector('img')!;
+  // The eye opens a small copy of the picture; any tap closes it.
+  hintBtn.addEventListener('click', () => peekImg.src && peek.classList.remove('hidden'));
+  peek.addEventListener('click', () => peek.classList.add('hidden'));
   const winBox = root.querySelector<HTMLDivElement>('.win')!;
   root.querySelector('.home')!.addEventListener('click', () => nav.home());
   root.querySelector('.pics')!.addEventListener('click', () => nav.home());
@@ -63,6 +68,9 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
     const photo = await getPhoto(route.id);
     if (disposed) return;
     if (!photo) return nav.home();
+    const url = URL.createObjectURL(photo.full);
+    peekImg.src = url;
+    disposers.push(() => URL.revokeObjectURL(url));
     const img = await createImageBitmap(photo.full);
     if (disposed) return img.close();
     disposers.push(() => img.close());
@@ -90,7 +98,6 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
     const g = cv.getContext('2d')!;
     const hitCtx = document.createElement('canvas').getContext('2d')!;
 
-    let hint = localStorage.getItem(HINT_KEY) !== '0';
     let won = false;
     let zTop = 0;
     let dpr = 1;
@@ -125,15 +132,6 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
     };
     /** Where a piece is (or is heading to, if it is animating). */
     const target = (p: Piece): [number, number] => (p.anim ? [p.anim.tx, p.anim.ty] : [p.x, p.y]);
-
-    const updateHintBtn = () => hintBtn.classList.toggle('off', !hint);
-    updateHintBtn();
-    hintBtn.addEventListener('click', () => {
-      hint = !hint;
-      localStorage.setItem(HINT_KEY, hint ? '1' : '0');
-      updateHintBtn();
-      requestDraw();
-    });
 
     // ---------- layout ----------
     function layout() {
@@ -322,11 +320,6 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
       g.save();
       g.translate(bx, by);
       g.scale(scale, scale);
-      if (hint) {
-        g.globalAlpha = 0.28;
-        g.drawImage(img, 0, 0);
-        g.globalAlpha = 1;
-      }
       g.lineWidth = 2 / scale;
       g.strokeStyle = 'rgba(61,59,79,0.22)';
       g.setLineDash([6 / scale, 5 / scale]);
@@ -507,6 +500,8 @@ export const gameScreen: Screen<GameRoute> = (root, route, nav) => {
       winSound();
       stopConfetti = confetti(fxcv, dpr);
       winBox.classList.remove('hidden');
+      peek.classList.add('hidden');
+      hintBtn.classList.add('hidden');
       requestDraw();
     }
     disposers.push(() => stopConfetti?.());
