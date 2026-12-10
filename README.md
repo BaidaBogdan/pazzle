@@ -40,6 +40,9 @@ npm run dev        # http://localhost:5173 (і з планшета в тій с�
 Контури з фото малює нейромережа **Informative Drawings** (Caroline Chan, Frédo Durand,
 Phillip Isola, 2022; [код і ліцензія MIT](https://github.com/carolineec/informative-drawings)),
 конвертована в ONNX ([rocca/informative-drawings-line-art-onnx](https://huggingface.co/rocca/informative-drawings-line-art-onnx)).
+Обличчя знаходить **UltraFace** ([Ultra-Light-Fast-Generic-Face-Detector-1MB](https://github.com/Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB), MIT;
+ONNX з [onnx/models](https://github.com/onnx/models/tree/main/validated/vision/body_analysis/ultraface)) —
+кожне обличчя промальовується окремо зблизька, щоб дитину було впізнати.
 Модель (`public/models/lineart.onnx`, 17 МБ) працює прямо на планшеті через
 [onnxruntime-web](https://github.com/microsoft/onnxruntime) (MIT): фото нікуди не відправляються.
 Модель і рушій завантажуються при першому відкритті розмальовки і далі працюють офлайн.

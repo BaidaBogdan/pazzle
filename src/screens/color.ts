@@ -6,6 +6,8 @@ import { pickSound, unlockAudio } from '../fx';
 
 /** Longest side of the image fed to the line-art model (its output is upscaled 1.5×). */
 const MODEL_MAX = 768;
+/** Detail copy for redrawing faces up close. */
+const DETAIL_MAX = 2048;
 /** Brush sizes are defined for a page of this size. */
 const WORK_MAX = 1152;
 const COLORS = [
@@ -274,20 +276,28 @@ async function computeLines(blob: Blob): Promise<Lines> {
   // The model wants sides divisible by 8.
   const w = Math.max(8, Math.round((bmp.width * s) / 8) * 8);
   const h = Math.max(8, Math.round((bmp.height * s) / 8) * 8);
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const g = c.getContext('2d')!;
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(bmp, 0, 0, w, h);
+  const draw = (cw: number, ch: number) => {
+    const c = document.createElement('canvas');
+    c.width = cw;
+    c.height = ch;
+    const g = c.getContext('2d')!;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(bmp, 0, 0, cw, ch);
+    return g.getImageData(0, 0, cw, ch).data;
+  };
+  const data = draw(w, h);
+  // A more detailed copy for redrawing faces up close.
+  const hs = Math.min(1, DETAIL_MAX / Math.max(bmp.width, bmp.height));
+  const hw = Math.round(bmp.width * hs);
+  const hh = Math.round(bmp.height * hs);
+  const hi = draw(hw, hh);
   bmp.close();
-  const { data } = g.getImageData(0, 0, w, h);
-  const worker = new Worker(new URL('../coloring/lineart.worker.ts', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('../coloring/lineart.worker.ts', import.meta.url), { type: 'module' });
   try {
     return await new Promise<LineArtResult>((res, rej) => {
       worker.onmessage = (e) => res(e.data);
       worker.onerror = rej;
-      worker.postMessage({ rgba: data, w, h } satisfies LineArtRequest, [data.buffer]);
+      worker.postMessage({ rgba: data, w, h, hi, hw, hh } satisfies LineArtRequest, [data.buffer, hi.buffer]);
     });
   } finally {
     worker.terminate();

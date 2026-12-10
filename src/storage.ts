@@ -43,7 +43,7 @@ export const clearProgress = () => del('progress', stateStore);
 
 // ---------- colouring ----------
 /** Bump the version when the line-art algorithm changes so outlines are regenerated. */
-const linesKey = (id: string) => `lines:v3:${id}`;
+const linesKey = (id: string) => `lines:v4:${id}`;
 const paintKey = (id: string) => `paint:${id}`;
 
 export interface Lines {
