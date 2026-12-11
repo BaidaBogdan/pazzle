@@ -63,8 +63,16 @@ export function isMaker(): boolean {
 }
 export const setMaker = (on: boolean) => localStorage.setItem(MAKER_KEY, on ? '1' : '0');
 
+/**
+ * Key headers. A new "sb_publishable_…" key goes only in apikey (it is not a JWT); an old
+ * "anon" key (a JWT) is also sent as the bearer token.
+ */
+function keyHeaders(): Record<string, string> {
+  return KEY.startsWith('eyJ') ? { apikey: KEY, Authorization: `Bearer ${KEY}` } : { apikey: KEY };
+}
+
 function headers(extra: Record<string, string> = {}): Record<string, string> {
-  return { apikey: KEY, Authorization: `Bearer ${KEY}`, 'x-family': getFamily() ?? '', ...extra };
+  return { ...keyHeaders(), 'x-family': getFamily() ?? '', ...extra };
 }
 
 async function ok(r: Response): Promise<Response> {
@@ -106,7 +114,7 @@ const path = (id: string, name: string) => `${getFamily()}/${id}/${name}`;
 export async function uploadFile(id: string, name: string, blob: Blob) {
   const r = await fetch(`${URL_}/storage/v1/object/${BUCKET}/${path(id, name)}`, {
     method: 'POST',
-    headers: { apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': blob.type || 'application/octet-stream', 'x-upsert': 'false' },
+    headers: { ...keyHeaders(), 'Content-Type': blob.type || 'application/octet-stream', 'x-upsert': 'false' },
     body: blob,
   });
   // Already uploaded (e.g. a retry after a dropped connection) is fine: files never change.
