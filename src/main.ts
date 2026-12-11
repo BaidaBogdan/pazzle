@@ -7,6 +7,8 @@ import { colorScreen } from './screens/color';
 import { addPhoto, listPhotos, pruneOldLines, requestPersist } from './storage';
 import { makeDemoPhoto } from './image';
 import { tapSound, unlockAudio } from './fx';
+import { cloudConfigured, parseCode, setFamily } from './cloud';
+import { sync } from './sync';
 import { registerSW } from 'virtual:pwa-register';
 
 const app = document.getElementById('app')!;
@@ -76,7 +78,37 @@ document.addEventListener(
 // at once, so the tablet never keeps showing the previous version.
 registerSW({ immediate: true });
 
+/** A family link (…#family=code) connects this device to the family cloud. */
+function joinFromLink() {
+  const code = parseCode(location.hash);
+  if (!code) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!cloudConfigured()) return;
+  setFamily(code);
+  toast('☁️ Пристрій підключено до сімейної хмари');
+}
+
+function toast(text: string) {
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.textContent = text;
+  document.body.append(t);
+  setTimeout(() => t.remove(), 4000);
+}
+
+window.addEventListener('hashchange', () => {
+  if (!parseCode(location.hash)) return;
+  joinFromLink();
+  nav.home();
+  sync();
+});
+
+// Check the cloud when the app comes back to the screen and every few minutes.
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && sync());
+setInterval(() => document.visibilityState === 'visible' && sync(), 3 * 60_000);
+
 async function boot() {
+  joinFromLink();
   requestPersist();
   pruneOldLines().catch(console.error);
   if (!localStorage.getItem('seeded')) {

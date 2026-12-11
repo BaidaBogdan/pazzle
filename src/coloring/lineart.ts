@@ -197,11 +197,29 @@ export function grow(src: Uint8Array, w: number, h: number, r: number): Uint8Arr
   return dilate(src, w, h, r);
 }
 
+/** Reusable buffers for the paint bucket, so a tap doesn't allocate megabytes on a weak tablet. */
+export interface FillScratch {
+  /** 1 = pixel in the area; cleared again by the caller via `pixels`. */
+  region: Uint8Array;
+  queue: Int32Array;
+}
+export const fillScratch = (n: number): FillScratch => ({ region: new Uint8Array(n), queue: new Int32Array(n) });
+
+export interface FillResult {
+  /** Pixel indices of the area: scratch.queue[0..count). */
+  count: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
 /**
  * Paint-bucket area. It spreads from the tap through pixels that are not on a (slightly
  * thickened) line and whose photo colour is close to the colour where the child tapped — so a
  * small gap in a sketchy line doesn't let paint leak into a differently coloured neighbour.
- * The area is then grown back up to the real lines.
+ * The area is then grown back up to the real lines. The area's pixels are left in
+ * scratch.queue; call clearFill afterwards.
  */
 export function fillRegion(
   mask: Uint8Array,
@@ -212,64 +230,81 @@ export function fillRegion(
   x0: number,
   y0: number,
   gap: number,
+  scratch: FillScratch,
   tolerance = 48,
-): Uint8Array | null {
+): FillResult | null {
   const start = y0 * w + x0;
   if (barrier[start]) return null;
   const n = w * h;
-  const region = new Uint8Array(n);
+  const { region, queue } = scratch;
   const sr = colors[start * 3];
   const sg = colors[start * 3 + 1];
   const sb = colors[start * 3 + 2];
   const t2 = tolerance * tolerance;
-  const close = (j: number) => {
-    const dr = colors[j * 3] - sr;
-    const dg = colors[j * 3 + 1] - sg;
-    const db = colors[j * 3 + 2] - sb;
-    return dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11 + (dr - dg) ** 2 * 0.3 + (dg - db) ** 2 * 0.3 <= t2;
-  };
-  const queue = new Int32Array(n);
-  let head = 0;
   let tail = 0;
   queue[tail++] = start;
   region[start] = 1;
+  let head = 0;
   while (head < tail) {
     const i = queue[head++];
     const x = i % w;
-    const push = (j: number) => {
-      if (region[j] || barrier[j] || !close(j)) return;
+    for (let k = 0; k < 4; k++) {
+      let j: number;
+      if (k === 0) {
+        if (x === 0) continue;
+        j = i - 1;
+      } else if (k === 1) {
+        if (x === w - 1) continue;
+        j = i + 1;
+      } else if (k === 2) {
+        if (i < w) continue;
+        j = i - w;
+      } else {
+        if (i >= n - w) continue;
+        j = i + w;
+      }
+      if (region[j] || barrier[j]) continue;
+      const dr = colors[j * 3] - sr;
+      const dg = colors[j * 3 + 1] - sg;
+      const db = colors[j * 3 + 2] - sb;
+      if (dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11 + (dr - dg) ** 2 * 0.3 + (dg - db) ** 2 * 0.3 > t2) continue;
       region[j] = 1;
       queue[tail++] = j;
-    };
-    if (x > 0) push(i - 1);
-    if (x < w - 1) push(i + 1);
-    if (i >= w) push(i - w);
-    if (i < n - w) push(i + w);
+    }
   }
   // Grow back up to the real lines (ignoring colour), so paint meets the strokes.
-  growInto(region, mask, w, h, gap + 1, tail === 0 ? [] : Array.from(queue.subarray(0, tail)));
-  return region;
+  let from = 0;
+  for (let step = 0; step <= gap && from < tail; step++) {
+    const to = tail;
+    for (let q = from; q < to; q++) {
+      const i = queue[q];
+      const x = i % w;
+      if (x > 0 && !region[i - 1] && !mask[i - 1]) ((region[i - 1] = 1), (queue[tail++] = i - 1));
+      if (x < w - 1 && !region[i + 1] && !mask[i + 1]) ((region[i + 1] = 1), (queue[tail++] = i + 1));
+      if (i >= w && !region[i - w] && !mask[i - w]) ((region[i - w] = 1), (queue[tail++] = i - w));
+      if (i < n - w && !region[i + w] && !mask[i + w]) ((region[i + w] = 1), (queue[tail++] = i + w));
+    }
+    from = to;
+  }
+  let bx0 = w;
+  let by0 = h;
+  let bx1 = 0;
+  let by1 = 0;
+  for (let q = 0; q < tail; q++) {
+    const i = queue[q];
+    const x = i % w;
+    const y = (i - x) / w;
+    if (x < bx0) bx0 = x;
+    if (x > bx1) bx1 = x;
+    if (y < by0) by0 = y;
+    if (y > by1) by1 = y;
+  }
+  return { count: tail, x0: bx0, y0: by0, x1: bx1, y1: by1 };
 }
 
-/** Breadth-first growth of a region by `steps` pixels, never onto mask pixels. */
-function growInto(region: Uint8Array, mask: Uint8Array, w: number, h: number, steps: number, seeds: number[]) {
-  let front = seeds;
-  for (let step = 0; step < steps && front.length; step++) {
-    const next: number[] = [];
-    for (const i of front) {
-      const x = i % w;
-      if (x > 0) add(i - 1);
-      if (x < w - 1) add(i + 1);
-      if (i >= w) add(i - w);
-      if (i < region.length - w) add(i + w);
-    }
-    front = next;
-    function add(j: number) {
-      if (region[j] || mask[j]) return;
-      region[j] = 1;
-      next.push(j);
-    }
-  }
+/** Reset the scratch region after a fill. */
+export function clearFill(scratch: FillScratch, count: number) {
+  for (let q = 0; q < count; q++) scratch.region[scratch.queue[q]] = 0;
 }
 
 /** Pixels reachable from (x0, y0) without crossing a line (scanline flood fill). */

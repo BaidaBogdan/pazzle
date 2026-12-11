@@ -1,5 +1,8 @@
 import type { Screen } from '../router';
-import { addPhoto, deleteAllPhotos, deletePhoto, getProgress, listPhotos, paintedIds } from '../storage';
+import { addPhoto, getProgress, listPhotos, paintedIds } from '../storage';
+import { cloudConfigured, cloudOn } from '../cloud';
+import { onPhotosChanged, onSync, removePhoto, sync, syncState, type SyncState } from '../sync';
+import { openCloudDialog } from './cloudDialog';
 import { processFile } from '../image';
 import { builtinIds, drawThumb } from '../builtin/render';
 
@@ -19,8 +22,12 @@ export const galleryScreen: Screen = (root, _route, nav) => {
       </div>
       <div class="grid"></div>
       <div class="parents">
-        <p class="hint-text">Для батьків: «+» додає фото з планшета, а щоб видалити фото — натисніть і потримайте його.</p>
-        <button class="clear-all hidden">🗑️ Видалити всі фото <small>(потримайте)</small></button>
+        <p class="hint-text">Для батьків: «+» додає фото з галереї, 📷 — знімає нове, а щоб видалити фото — натисніть і потримайте його.</p>
+        <div class="parent-btns">
+          <button class="cloud-btn">☁️ Сімейна хмара</button>
+          <button class="clear-all hidden">🗑️ Видалити всі фото <small>(потримайте)</small></button>
+        </div>
+        <p class="sync-status"></p>
       </div>
       <div class="busy hidden"><span>📷</span></div>
     </div>`;
@@ -40,6 +47,18 @@ export const galleryScreen: Screen = (root, _route, nav) => {
   );
   showMode();
 
+  // Family cloud: status line, reload when photos arrive, sync on open.
+  const status = root.querySelector<HTMLParagraphElement>('.sync-status')!;
+  const showStatus = (st: SyncState) => {
+    status.textContent = cloudOn() ? (st.error ? `☁️ ${st.error}` : st.busy ? `☁️ ${st.text}` : '') : '';
+  };
+  showStatus(syncState());
+  const offSync = onSync(showStatus);
+  onPhotosChanged(() => !disposed && load());
+  root.querySelector('.cloud-btn')!.classList.toggle('hidden', !cloudConfigured());
+  root.querySelector('.cloud-btn')!.addEventListener('click', () => openCloudDialog(() => !disposed && load()));
+  sync();
+
   // Parents only: hold, then confirm. A tap just wiggles the button.
   const clearAll = root.querySelector<HTMLButtonElement>('.clear-all')!;
   attachPress(
@@ -54,7 +73,12 @@ export const galleryScreen: Screen = (root, _route, nav) => {
       if (!n) return;
       if (!confirm(`Видалити всі завантажені фото (${n})? Розмальовки й прогрес пазлів цих фото теж зникнуть. Це не можна скасувати.`)) return;
       busy.classList.remove('hidden');
-      await deleteAllPhotos();
+      try {
+        for (const p of await listPhotos()) if (p.id !== 'demo') await removePhoto(p.id);
+      } catch (err) {
+        console.error(err);
+        alert('Не вдалося видалити все: немає зв’язку з хмарою. Спробуйте пізніше.');
+      }
       busy.classList.add('hidden');
       load();
     },
@@ -68,17 +92,25 @@ export const galleryScreen: Screen = (root, _route, nav) => {
     grid.innerHTML = '';
     clearAll.classList.toggle('hidden', !photos.some((p) => p.id !== 'demo'));
 
-    const add = document.createElement('label');
-    add.className = 'tile add';
-    add.innerHTML = '<span>+</span><small>📷</small>';
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*';
-    input.multiple = true;
-    input.hidden = true;
-    input.addEventListener('change', () => onFiles(input.files));
-    add.append(input);
-    grid.append(add);
+    // Two tiles: Android hides the camera in the picker when `multiple` is set,
+    // so the camera gets its own input with `capture`.
+    const addTile = (html: string, extra: string, setup: (i: HTMLInputElement) => void) => {
+      const add = document.createElement('label');
+      add.className = `tile add ${extra}`;
+      add.innerHTML = html;
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.hidden = true;
+      setup(input);
+      input.addEventListener('change', () => {
+        onFiles(input.files).finally(() => (input.value = ''));
+      });
+      add.append(input);
+      grid.append(add);
+    };
+    addTile('<span>+</span><small>🖼️</small>', '', (i) => (i.multiple = true));
+    addTile('<span>📷</span>', 'camera', (i) => i.setAttribute('capture', 'environment'));
 
     photos.forEach((p, i) => {
       const url = URL.createObjectURL(p.thumb);
@@ -94,8 +126,13 @@ export const galleryScreen: Screen = (root, _route, nav) => {
         tile.classList.add('deleting');
         // Let the outline paint before the blocking dialog.
         await new Promise((r) => setTimeout(r, 50));
-        if (confirm('Видалити це фото?')) {
-          await deletePhoto(p.id);
+        if (confirm(p.cloud && cloudOn() ? 'Видалити це фото? Воно зникне й на інших пристроях сім’ї.' : 'Видалити це фото?')) {
+          try {
+            await removePhoto(p.id);
+          } catch (err) {
+            console.error(err);
+            alert('Немає зв’язку з хмарою — спробуйте видалити пізніше.');
+          }
           load();
         } else tile.classList.remove('deleting');
       });
@@ -136,11 +173,14 @@ export const galleryScreen: Screen = (root, _route, nav) => {
     busy.classList.add('hidden');
     if (failed) alert(`Не вдалося відкрити ${failed} фото.`);
     load();
+    sync();
   }
 
   load();
   return () => {
     disposed = true;
+    offSync();
+    onPhotosChanged(() => {});
     urls.forEach(URL.revokeObjectURL);
   };
 };

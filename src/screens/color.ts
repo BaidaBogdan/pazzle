@@ -1,15 +1,13 @@
 import type { Route, Screen } from '../router';
 import { getLines, getPaint, getPhoto, saveLines, savePaint, type Lines } from '../storage';
-import { fillRegion, grow } from '../coloring/lineart';
-import type { LineArtRequest, LineArtResult } from '../coloring/lineart.worker';
+import { clearFill, fillRegion, fillScratch, grow } from '../coloring/lineart';
 import { pickSound, unlockAudio } from '../fx';
 import { isBuiltin } from '../builtin/pictures';
 import { builtinLines } from '../builtin/render';
+import { computeLines } from '../coloring/compute';
+import { cloudOn, isMaker } from '../cloud';
+import { shareLines, tryCloudLines } from '../sync';
 
-/** Longest side of the image fed to the line-art model (its output is upscaled 1.5×). */
-const MODEL_MAX = 768;
-/** Detail copy for redrawing faces up close. */
-const DETAIL_MAX = 2048;
 /** Brush sizes are defined for a page of this size. */
 const WORK_MAX = 1152;
 const COLORS = [
@@ -19,7 +17,7 @@ const COLORS = [
 ];
 /** Brush diameters at WORK_MAX resolution. */
 const SIZES = [12, 28, 56];
-const UNDO_MAX = 8;
+const UNDO_MAX = 12;
 
 type Tool = 'fill' | 'brush' | 'eraser';
 
@@ -51,7 +49,8 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
           <button class="btn-round clear hold" aria-label="Очистити (потримай)">🗑️</button>
         </div>
       </div>
-      <div class="busy"><span>🎨</span><p class="busy-text hidden">Готую розмальовку…</p></div>
+      <div class="busy"><span>🎨</span><p class="busy-text hidden">Готую розмальовку…</p>
+        <button class="dlg-btn make-here hidden">Готувати на цьому пристрої (довго)</button></div>
     </div>`;
   const stage = root.querySelector<HTMLDivElement>('.stage')!;
   const paint = root.querySelector<HTMLCanvasElement>('canvas.paint')!;
@@ -63,18 +62,58 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
     const photo = await getPhoto(route.id);
     if (disposed) return;
     if (!photo) return nav.home();
-    let lines = isBuiltin(photo.id) ? builtinLines(photo.id) : await getLines(photo.id);
+    let lines: Lines | null | undefined = isBuiltin(photo.id) ? builtinLines(photo.id) : await getLines(photo.id);
     if (!lines) {
-      root.querySelector('.busy-text')!.classList.remove('hidden');
-      lines = await computeLines(photo.full);
-      if (disposed) return;
-      await saveLines(photo.id, lines);
+      const text = root.querySelector<HTMLParagraphElement>('.busy-text')!;
+      text.classList.remove('hidden');
+      // Made on another device already?
+      if (cloudOn()) lines = await tryCloudLines(photo.id).catch(() => null);
+      // A slow tablet waits for the phone instead of running the neural network itself.
+      if (!lines && cloudOn() && !isMaker()) {
+        text.textContent = 'Розмальовка ще готується на телефоні 📱';
+        lines = await waitForCloud(photo.id);
+        if (disposed) return;
+        text.textContent = 'Готую розмальовку…';
+      }
+      if (!lines) {
+        lines = await computeLines(photo.full);
+        if (disposed) return;
+        await saveLines(photo.id, lines);
+        shareLines(photo.id, lines).catch(console.warn);
+      }
     }
     const saved = await getPaint(photo.id);
     if (disposed) return;
     await start(photo.id, lines, saved);
     busy.classList.add('hidden');
   })();
+
+  /** Poll the cloud until the outlines are ready, or until "make it here" is pressed (→ null). */
+  function waitForCloud(id: string): Promise<Lines | null> {
+    const here = root.querySelector<HTMLButtonElement>('.make-here')!;
+    here.classList.remove('hidden');
+    return new Promise((resolve) => {
+      let timer = 0;
+      const done = (l: Lines | null) => {
+        clearTimeout(timer);
+        here.classList.add('hidden');
+        resolve(l);
+      };
+      here.addEventListener('click', () => done(null), { once: true });
+      const poll = async () => {
+        if (disposed) return done(null);
+        // A stuck request must not stop the waiting for good.
+        const l = await Promise.race([
+          tryCloudLines(id).catch(() => null),
+          new Promise<null>((r) => setTimeout(() => r(null), 30_000)),
+        ]);
+        if (l) return done(l);
+        timer = window.setTimeout(poll, 10_000);
+      };
+      timer = window.setTimeout(poll, 10_000);
+      disposers.push(() => clearTimeout(timer));
+    });
+  }
 
   async function start(photoId: string, { w, h, mask, alpha, colors }: Lines, saved: Blob | undefined) {
     for (const c of [paint, linesCv]) {
@@ -100,6 +139,7 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
     // Drawn pictures have closed, clean lines and need no gap tolerance.
     const gap = isBuiltin(photoId) ? 1 : Math.max(2, Math.round(Math.max(w, h) / 400));
     const barrier = grow(mask, w, h, gap);
+    const scratch = fillScratch(w * h);
     lg.putImageData(li, 0, 0);
 
     // ---------- toolbar ----------
@@ -131,15 +171,27 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
     refresh();
 
     // ---------- undo & saving ----------
-    const undo: ImageData[] = [];
-    const pushUndo = () => {
-      undo.push(pg.getImageData(0, 0, w, h));
+    // Undo keeps only the changed rectangle, not the whole picture (cheap on a weak tablet).
+    interface Patch {
+      x: number;
+      y: number;
+      img: ImageData;
+    }
+    const undo: Patch[] = [];
+    const pushPatch = (src: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number) => {
+      const x = Math.max(0, Math.floor(x0));
+      const y = Math.max(0, Math.floor(y0));
+      const pw = Math.min(w, Math.ceil(x1) + 1) - x;
+      const ph = Math.min(h, Math.ceil(y1) + 1) - y;
+      if (pw <= 0 || ph <= 0) return;
+      undo.push({ x, y, img: src.getImageData(x, y, pw, ph) });
       if (undo.length > UNDO_MAX) undo.shift();
     };
+    const pushUndo = () => pushPatch(pg, 0, 0, w - 1, h - 1);
     root.querySelector('.undo')!.addEventListener('click', () => {
       const last = undo.pop();
       if (!last) return;
-      pg.putImageData(last, 0, 0);
+      pg.putImageData(last.img, last.x, last.y);
       scheduleSave();
     });
     // Clearing wipes the whole picture, so it needs a hold (a tap just wiggles the bin).
@@ -175,7 +227,7 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
     };
     const scheduleSave = () => {
       clearTimeout(saveTimer);
-      saveTimer = window.setTimeout(saveNow, 600);
+      saveTimer = window.setTimeout(saveNow, 1500);
     };
     disposers.push(() => saveTimer && saveNow());
 
@@ -215,19 +267,27 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
             }
         if (!found) return;
       }
-      const region = fillRegion(mask, barrier, colors, w, h, xi, yi, gap);
-      if (!region) return;
-      pushUndo();
-      const img = pg.getImageData(0, 0, w, h);
+      const f = fillRegion(mask, barrier, colors, w, h, xi, yi, gap, scratch);
+      if (!f) return;
+      // Work only on the filled area's rectangle.
+      const bw = f.x1 - f.x0 + 1;
+      const img = pg.getImageData(f.x0, f.y0, bw, f.y1 - f.y0 + 1);
+      undo.push({ x: f.x0, y: f.y0, img: new ImageData(new Uint8ClampedArray(img.data), bw, img.height) });
+      if (undo.length > UNDO_MAX) undo.shift();
       const [r, g, b] = [1, 3, 5].map((o) => parseInt(color.slice(o, o + 2), 16));
-      for (let i = 0; i < region.length; i++) {
-        if (!region[i]) continue;
-        img.data[i * 4] = r;
-        img.data[i * 4 + 1] = g;
-        img.data[i * 4 + 2] = b;
-        img.data[i * 4 + 3] = 255;
+      const d = img.data;
+      const q = scratch.queue;
+      for (let k = 0; k < f.count; k++) {
+        const i = q[k];
+        const x = i % w;
+        const o = (((i - x) / w - f.y0) * bw + (x - f.x0)) * 4;
+        d[o] = r;
+        d[o + 1] = g;
+        d[o + 2] = b;
+        d[o + 3] = 255;
       }
-      pg.putImageData(img, 0, 0);
+      clearFill(scratch, f.count);
+      pg.putImageData(img, f.x0, f.y0);
       pickSound();
       scheduleSave();
     }
@@ -246,15 +306,26 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
 
     let active: number | null = null;
     let last: [number, number] = [0, 0];
-    const strokeTo = (x: number, y: number) => {
+    // Picture before the current stroke (for undo) and the stroke's bounding box.
+    const before = document.createElement('canvas');
+    before.width = w;
+    before.height = h;
+    const bg = before.getContext('2d', { willReadFrequently: true })!;
+    let box = [0, 0, 0, 0];
+    const strokeThrough = (pts: [number, number][]) => {
+      if (!pts.length) return;
+      const lw = (SIZES[size] * Math.max(w, h)) / WORK_MAX;
       pg.strokeStyle = tool === 'eraser' ? '#fff' : color;
-      pg.lineWidth = (SIZES[size] * Math.max(w, h)) / WORK_MAX;
+      pg.lineWidth = lw;
       pg.lineCap = pg.lineJoin = 'round';
       pg.beginPath();
       pg.moveTo(last[0], last[1]);
-      pg.lineTo(x, y);
+      for (const [x, y] of pts) {
+        pg.lineTo(x, y);
+        box = [Math.min(box[0], x - lw), Math.min(box[1], y - lw), Math.max(box[2], x + lw), Math.max(box[3], y + lw)];
+      }
       pg.stroke();
-      last = [x, y];
+      last = pts[pts.length - 1];
     };
 
     stage.addEventListener('pointerdown', (e) => {
@@ -267,18 +338,26 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
         return fillAt(x, y);
       }
       active = e.pointerId;
-      stage.setPointerCapture(e.pointerId);
-      pushUndo();
+      try {
+        stage.setPointerCapture(e.pointerId);
+      } catch {
+        /* synthetic pointer */
+      }
+      bg.clearRect(0, 0, w, h);
+      bg.drawImage(paint, 0, 0);
+      box = [x, y, x, y];
       last = [x, y];
-      strokeTo(x + 0.01, y);
+      strokeThrough([[x + 0.01, y]]);
     });
     stage.addEventListener('pointermove', (e) => {
       if (e.pointerId !== active) return;
-      for (const ev of e.getCoalescedEvents?.() ?? [e]) strokeTo(...toWork(ev));
+      const evs = e.getCoalescedEvents?.() ?? [];
+      strokeThrough((evs.length ? evs : [e]).map(toWork));
     });
     const end = (e: PointerEvent) => {
       if (e.pointerId !== active) return;
       active = null;
+      pushPatch(bg, box[0], box[1], box[2], box[3]);
       scheduleSave();
     };
     stage.addEventListener('pointerup', end);
@@ -290,42 +369,6 @@ export const colorScreen: Screen<Extract<Route, { s: 'color' }>> = (root, route,
     disposers.forEach((f) => f());
   };
 };
-
-/** Build the outlines off the main thread. */
-async function computeLines(blob: Blob): Promise<Lines> {
-  const bmp = await createImageBitmap(blob);
-  // Always work at the same size: small photos are enlarged too, so lines keep the same
-  // thickness relative to the picture. The model wants sides divisible by 8.
-  const s = MODEL_MAX / Math.max(bmp.width, bmp.height);
-  const w = Math.max(8, Math.round((bmp.width * s) / 8) * 8);
-  const h = Math.max(8, Math.round((bmp.height * s) / 8) * 8);
-  const draw = (cw: number, ch: number) => {
-    const c = document.createElement('canvas');
-    c.width = cw;
-    c.height = ch;
-    const g = c.getContext('2d')!;
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(bmp, 0, 0, cw, ch);
-    return g.getImageData(0, 0, cw, ch).data;
-  };
-  const data = draw(w, h);
-  // A more detailed copy for redrawing faces up close.
-  const hs = Math.max(s, Math.min(1, DETAIL_MAX / Math.max(bmp.width, bmp.height)));
-  const hw = Math.round(bmp.width * hs);
-  const hh = Math.round(bmp.height * hs);
-  const hi = draw(hw, hh);
-  bmp.close();
-const worker = new Worker(new URL('../coloring/lineart.worker.ts', import.meta.url), { type: 'module' });
-  try {
-    return await new Promise<LineArtResult>((res, rej) => {
-      worker.onmessage = (e) => res(e.data);
-      worker.onerror = rej;
-      worker.postMessage({ rgba: data, w, h, hi, hw, hh } satisfies LineArtRequest, [data.buffer, hi.buffer]);
-    });
-  } finally {
-    worker.terminate();
-  }
-}
 
 const HOLD_MS = 900;
 

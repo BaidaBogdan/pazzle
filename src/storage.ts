@@ -12,6 +12,8 @@ export interface Photo {
   h: number;
   full: Blob;
   thumb: Blob;
+  /** Shared through the family cloud. */
+  cloud?: boolean;
 }
 
 export interface Progress {
@@ -53,7 +55,8 @@ export const clearProgress = () => del('progress', stateStore);
 
 // ---------- colouring ----------
 /** Bump the version when the line-art algorithm changes so outlines are regenerated. */
-const linesKey = (id: string) => `lines:v5:${id}`;
+export const LINES_VERSION = 'v5';
+const linesKey = (id: string) => `lines:${LINES_VERSION}:${id}`;
 const paintKey = (id: string) => `paint:${id}`;
 
 export interface Lines {

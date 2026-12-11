@@ -32,7 +32,6 @@ html, body {
     radial-gradient(circle at 88% 82%, rgba(123, 201, 111, 0.16) 0 110px, transparent 111px),
     radial-gradient(circle at 92% 10%, rgba(255, 111, 161, 0.12) 0 60px, transparent 61px),
     var(--bg);
-  background-attachment: fixed;
   color: var(--text);
   font-family: ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   overscroll-behavior: none;
@@ -157,6 +156,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   cursor: pointer;
 }
 .tile.add small { font-size: 0.32em; margin-top: 0.1em; }
+.tile.add.camera { background: linear-gradient(160deg, #ffc27a, #ff8a5b); font-size: calc(var(--tile) * 0.3); }
 .tile .badge {
   position: absolute;
   right: 10px;
@@ -409,3 +409,77 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .busy { grid-auto-flow: row; align-content: center; justify-items: center; }
 .busy-text { font-size: 26px; font-weight: 700; margin: 18px 0 0; color: var(--text); }
+
+/* ---------- Parents: family cloud ---------- */
+.parent-btns { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
+.cloud-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 10px 20px;
+  font-size: 16px;
+  font-weight: 700;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.sync-status { text-align: center; font-size: 14px; opacity: 0.6; min-height: 1.2em; margin: 10px 0 0; }
+.dialog-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(61, 59, 79, 0.35);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.dialog {
+  background: #fff;
+  border-radius: 24px;
+  box-shadow: var(--shadow);
+  padding: 22px 24px;
+  width: min(560px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  font-size: 17px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.dialog h2 { margin: 0 0 12px; font-size: 24px; }
+.dialog p { margin: 8px 0; line-height: 1.4; }
+.dialog .muted { opacity: 0.65; font-size: 15px; }
+.dialog .small { font-size: 13px; }
+.dialog .link {
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 8px 10px;
+  word-break: break-all;
+}
+.dialog .dlg-check { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0; font-size: 15px; }
+.dialog .dlg-check input { width: 22px; height: 22px; flex: none; }
+.dlg-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.dlg-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 11px 18px;
+  font-size: 16px;
+  font-weight: 700;
+  background: var(--bg);
+}
+.dlg-btn.main { background: var(--main); color: #fff; }
+.busy .dlg-btn { margin-top: 18px; font-size: 15px; background: #fff; box-shadow: var(--shadow); }
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  z-index: 60;
+  background: var(--text);
+  color: #fff;
+  border-radius: 999px;
+  padding: 12px 22px;
+  font-size: 17px;
+  font-weight: 700;
+  box-shadow: var(--shadow);
+  animation: appear 0.3s both;
+}
